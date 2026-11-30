@@ -126,6 +126,12 @@
   #ui2 .u2c:hover { border-color:var(--accent); color:var(--fg); }
   #ui2 .u2c.on { background:var(--accent); border-color:var(--accent); color:#001; font-weight:700; }
   #ui2 .u2c.off { cursor:default; opacity:.28; border-style:dashed; }
+  /* the grey K in a run cell: the highest K of the sweep with no cluster over half one
+     patient at the minimum loading set (patient_share_by_k.json, over the run's rows) */
+  #ui2 .u2c .ck { font-style:normal; font-size:9.5px; font-weight:400; color:var(--muted);
+                  font-variant-numeric:tabular-nums; }
+  #ui2 .u2c:hover .ck { color:var(--fg); }
+  #ui2 .u2c.on .ck { color:rgba(0,0,24,.6); margin-left:4px; }
   #ui2 .u2chips { display:grid; grid-template-columns:repeat(4, 1fr); gap:4px; }
   #ui2 .u2ch { display:flex; align-items:center; justify-content:center; gap:4px; height:24px;
                border-radius:6px; background:#15161b; cursor:pointer; padding:0 4px;
@@ -4038,6 +4044,61 @@ const u2DomMark = d => (d && d.frac > 0.5) ? '<b class="dom" title="one patient 
 const u2DomText = d => d
   ? ` · biggest patient ${d.pid}, ${u2DomPct(d)}%${d.frac > 0.5 ? " — over half" : ""}` : "";
 
+// ── the highest K with no cluster over half one patient, per run ─────────────
+// Lora, 2026-11-30: "in gray writing the highest K at which the data is still < 50 % one
+// patient, dynamically changing with the min loading slider". patient_share_by_k.json
+// (make_coverage_bundle.py) holds, per run, per K of the sweep and per stop of the slider,
+// the cluster whose members are most one patient's: [share, cluster, patient, n]. It is
+// counted over the run's ROWS, so a patient without coordinates (EL056, PAT_6717 on v18 /
+// v19) counts here although the page never draws him and the chips' red star cannot see
+// him. The rule is the star's: over half = one patient. A hard partition has no loadings,
+// so its one entry per K stands at every stop of the slider.
+let U2_SHARE = null;
+const U2_NL = String.fromCharCode(10);
+async function u2LoadShare() {
+  try { U2_SHARE = await (await fetch(BUNDLE + "patient_share_by_k.json", { cache: "no-store" })).json(); }
+  catch (e) { console.warn("patient_share_by_k.json: not in this bundle", e); U2_SHARE = null; }
+}
+function u2ShareAt(runId) {
+  const d = U2_SHARE && U2_SHARE.runs && U2_SHARE.runs[runId];
+  if (!d || !d.ks || !d.ks.length) return null;
+  const gates = d.gates || [0], pct = Math.round(state.minLoad * 100);
+  let gi = gates.indexOf(pct);
+  if (gi < 0) { gi = 0; for (let i = 0; i < gates.length; i++) if (gates[i] <= pct) gi = i; }   // the stop at or below
+  const perK = d.ks.map(k => {
+    // at the run's published K the page shows the published fit, which for convex NMF is
+    // not the sweep's cut at that K (300 vs 1000 iterations): read the published rows there
+    const P = (d.published && Number(d.published.k) === Number(k)) ? d.published : null;
+    const rows = P ? (P.rows || []) : (d.by_k[String(k)] || []);
+    return { k, pub: !!P, best: rows[Math.min(gi, rows.length - 1)] || null }; });
+  // the highest K that passes - every K is read on its own partition, so a K above a
+  // failing one can pass; the tooltip lists them all
+  let clean = null;
+  for (const p of perK) if (p.best && p.best[0] <= 0.5) clean = p.k;
+  return { gate: gates.length > 1 ? pct / 100 : null, perK, clean, nRows: d.n_rows, nPat: d.n_patients };
+}
+const u2ShareK = sh => sh.clean == null ? "\u2013" : String(sh.clean);
+function u2ShareTitle(sh) {
+  const head = (sh.clean == null ? "one patient over half of a cluster at every K"
+                : `up to K ${sh.clean}: no cluster over half one patient`)
+    + (sh.gate == null ? " (hard partition: no loading gate)" : ` at loading \u2265 ${sh.gate.toFixed(2)}`)
+    + ` \u00b7 over the run's ${sh.nRows} rows, contacts without coordinates included`
+    + ` \u00b7 the K sweep's cuts, the published cut at its K`;
+  const lines = sh.perK.map(p => !p.best ? `K ${p.k}: no contact passes the gate`
+    : `K ${p.k}${p.pub ? " (published cut)" : ""}: ${p.best[0] > 0.5 ? "\u2717" : "\u2713"} `
+      + `biggest patient ${Math.round(100 * p.best[0])} % `
+      + `(${p.best[2]}, c${p.best[1]}, n ${p.best[3]})`);
+  return head + U2_NL + lines.join(U2_NL);
+}
+// the run note's clause, for the run on screen
+function u2ShareNote() {
+  const sh = RUN0 ? u2ShareAt(RUN0.id) : null;
+  if (!sh) return "";
+  return ` \u00b7 grey K in the cells: the highest K with no cluster over half one patient`
+    + (sh.gate == null ? "" : ` at loading \u2265 ${sh.gate.toFixed(2)}`)
+    + `, over the run's rows (this run: <b>${u2esc(u2ShareK(sh))}</b>; hover a cell for every K)`;
+}
+
 // clusterRGB() indexed by POSITION rather than by cluster id, so #3 is the same colour
 // in every run of the matrix — which is what makes a cross-run grid readable. For the
 // current run the two agree exactly: DEFS iterates RUN.clusters, already in figure order.
@@ -4433,10 +4494,12 @@ function u2Runs() {
        + `title="${u2esc(REP_LABEL[f] || f)}">${u2esc(short)}</div>`;
     for (const [m, mlab] of U2_METHODS) {
       const r = u2Run(m, f), on = (m === cur.method && f === cur.fset);
+      const sh = r ? u2ShareAt(r.id) : null;   // the grey K, at the slider's stop
       h += r
         ? `<button type="button" class="u2c${on ? " on" : ""}" data-run="${u2esc(r.id)}" `
-          + `title="${u2esc(mlab + " · " + (REP_LABEL[f] || f) + " · " + r.run)}">`
-          + `${on ? "✓" : ""}</button>`
+          + `title="${u2esc(mlab + " · " + (REP_LABEL[f] || f) + " · " + r.run
+                          + (sh ? U2_NL + u2ShareTitle(sh) : ""))}">`
+          + `${on ? "✓" : ""}${sh ? `<i class="ck">${u2esc(u2ShareK(sh))}</i>` : ""}</button>`
         : `<div class="u2c off" title="not published"></div>`;
     }
   }
@@ -4472,7 +4535,8 @@ function u2RunNote() {
     + `${u2esc(REP_LABEL[cur.fset] || cur.fset)} — switching keeps K and the position, so `
     + `you land on the matched cluster` + cmp
     + (gen ? ` · bundle built ${u2esc(gen)}` : "")
-    + (HO.index && HO.index.runs && HO.index.runs[RUN0.id] ? ` · <b>held-out</b> view available` : "");
+    + (HO.index && HO.index.runs && HO.index.runs[RUN0.id] ? ` · <b>held-out</b> view available` : "")
+    + u2ShareNote();
 }
 
 function u2Chips() {
@@ -4741,6 +4805,7 @@ function u2GridSoon() {
 }
 function u2MinLoad() {
   if (!UI2.on) return;
+  u2Runs();   // the grey K in every run cell follows the gate
   // drawCentroid too: the panel is computed FROM state.minLoad - renderCentroid takes
   // it and cenMean weights every electrode by it - so without this the slider moved
   // the number and left the drawing at the previous threshold. The strip follows on
@@ -5462,6 +5527,7 @@ async function ui2Init() {
   window.addEventListener("keydown", u2Keys);
   if (u2Phone()) { u2Fold(); void $("controls").offsetHeight; }   // committed before the reveal
   u2Sync();
+  u2LoadShare().then(() => { if (UI2.on) u2Runs(); });   // the grey K in the run cells, once the file lands
   drawCentroid();          // sizes the canvas for the view and draws the ring if needed
   document.body.classList.add("u2ready");   // the panel, the run box and the hint appear
 }

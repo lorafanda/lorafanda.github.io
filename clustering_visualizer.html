@@ -1092,8 +1092,9 @@ function patientIndex() {
 // near-identical greens, and nobody reads identity off a ramp anyway - what is read is
 // "same" or "different", which wants separation.
 // The Desikan-Killiany region of a contact (contacts.json dk / dk_regions / dk_colours, written by
-// make_coverage_bundle.add_dk_fields: the largest-weight cortical label of its BIDS electrodes table,
-// FreeSurfer's colours); grey where it has none, or the bundle has no DK fields (2026-12-02).
+// make_coverage_bundle.add_dk_fields: the largest-weight cortical label of its BIDS electrodes table, or the
+// parcel whose white matter it sits in; FreeSurfer's colours); grey where it has neither (subcortical,
+// unsegmented white matter), or the bundle has no DK fields (2026-12-02).
 function dkRGB(i) {
   const d = CONTACTS.dk, names = CONTACTS.dk_regions, cols = CONTACTS.dk_colours;
   const k = d ? d[i] : -1;

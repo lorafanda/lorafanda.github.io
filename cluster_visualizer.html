@@ -196,11 +196,11 @@
   /* THE THREE LIVE VIEWS: the screen right of the control panel, the top view on the left, the two
      laterals stacked on the right; the live canvas is hidden under them and drawn into them */
   #u2views { position:fixed; top:14px; right:14px; bottom:30px; left:332px; z-index:3; display:none;
-             grid-template-columns:1.15fr 1fr; grid-template-rows:1fr 1fr; gap:10px; }
+             grid-template-columns:1.15fr 1fr; grid-template-rows:1fr 1fr; gap:0; }
+  /* no background here: the glass is semi-transparent white in the frame and reads as grey only over
+     the page's black body, exactly as the single brain does */
   #u2views.on { display:grid; }
-  #u2views figure { margin:0; position:relative; min-width:0; min-height:0; border-radius:10px; overflow:hidden;
-                    border:1px solid rgba(255,255,255,.10); cursor:grab; touch-action:none; }
-  #u2views figure:active { cursor:grabbing; }
+  #u2views figure { margin:0; position:relative; min-width:0; min-height:0; overflow:hidden; }
   #u2views figure[data-v="top"] { grid-row:1 / 3; }
   #u2views figure canvas { display:block; width:100%; height:100%; }
   #u2views figure span { position:absolute; left:10px; top:8px; font-size:11px; color:var(--muted); pointer-events:none; }
@@ -4282,7 +4282,7 @@ function u2Build() {
         <button type="button" data-m="single" class="on">one</button>
         <button type="button" data-m="overlay">overlay</button>
         <button type="button" data-m="grid">grid</button>
-        <button type="button" data-m="views" title="three live views: the top, the right hemisphere from the right, the left from the left - drag and scroll each (key o)">three views</button>
+        <button type="button" data-m="views" title="three live views: the top, the right hemisphere from the right, the left from the left (key o)">three views</button>
         <button type="button" data-m="heldout" title="where a type's electrodes land when a model that never saw their patient places them">held-out</button>
       </div>
       <div class="segs" id="u2gridby" style="display:none;margin-top:4px">
@@ -4619,8 +4619,8 @@ function u2Note() {
     ? hoNote()
     : UI2.mode === "views"
     ? "Three live views of the same brain: the top with both hemispheres, the right hemisphere from the right, "
-      + "the left from the left. Drag turns and scroll zooms the view under the mouse; the contacts follow every "
-      + "change in all three. Key <b>o</b>."
+      + "the left from the left, orientations fixed. Scroll zooms the view under the mouse; the contacts follow "
+      + "every change in all three. Key <b>o</b>."
     : UI2.mode === "single"
     ? "The selected clusters on the glass brain, every cluster when none is selected." + (relForK() ? " The coloured % on a chip: its drawn contacts "
         + "that get the same component from both trial halves (green ≥ 70, amber ≥ 50)." : "")
@@ -4828,13 +4828,13 @@ async function u2Snap(p, box, w) {
 // right of the header split in three; drag / scroll per view; electrodes refreshed in all three").
 // ONE Niivue scene, drawn three times per refresh into three canvases: the top (both hemispheres)
 // on the left, the right hemisphere from the right and the left from the left stacked on the right.
-// Each view keeps its own camera - drag turns it, scroll zooms it. The contacts are built once per
+// Each view has a fixed camera (scroll zooms it; no dragging). The contacts are built once per
 // change as three meshes (left / right / both) and switched per view, so nothing is rebuilt while
 // dragging; any redraw of the live scene marks the three for a refresh. Key o.
 const U2V = { on:false, dirty:false, raf:null, drag:null, size:null, inRender:false, meshes:{},
-  views:[{ id:"top", hemi:"both", az:0, el:90, zoom:1.5, label:"top \u00b7 both hemispheres" },
-         { id:"rh", hemi:"rh", az:270, el:0, zoom:1.4, label:"right lateral \u00b7 right hemisphere" },
-         { id:"lh", hemi:"lh", az:90, el:0, zoom:1.4, label:"left lateral \u00b7 left hemisphere" }] };
+  views:[{ id:"top", hemi:"both", az:0, el:90, zoom:1.7, label:"top \u00b7 both hemispheres" },
+         { id:"rh", hemi:"rh", az:270, el:0, zoom:1.6, label:"right lateral \u00b7 right hemisphere" },
+         { id:"lh", hemi:"lh", az:90, el:0, zoom:1.6, label:"left lateral \u00b7 left hemisphere" }] };
 function u2vBuild() {
   const box = document.createElement("div");
   box.id = "u2views";
@@ -4843,20 +4843,10 @@ function u2vBuild() {
   document.body.appendChild(box);
   for (const v of U2V.views) {
     const fig = box.querySelector(`figure[data-v="${v.id}"]`);
-    fig.onpointerdown = e => {
-      U2V.drag = { v, x:e.clientX, y:e.clientY, az:v.az, el:v.el };
-      fig.setPointerCapture(e.pointerId); e.preventDefault();
-    };
-    fig.onpointermove = e => {
-      const d = U2V.drag; if (!d || d.v !== v) return;
-      v.az = ((d.az + (e.clientX - d.x) * 0.5) % 360 + 360) % 360;
-      v.el = Math.max(-90, Math.min(90, d.el + (e.clientY - d.y) * 0.5));
-      u2vRender(v);
-    };
-    fig.onpointerup = fig.onpointercancel = () => { U2V.drag = null; };
+    // the orientation is fixed (Lora, 2026-12-02: "dragging shouldn't be possible"); scroll zooms the view
     fig.onwheel = e => {
       e.preventDefault();
-      v.zoom = Math.max(0.3, Math.min(6, v.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      v.zoom = Math.max(1, Math.min(4, v.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
       u2vRender(v);
     };
   }
@@ -4895,14 +4885,17 @@ function u2vRender(v) {
   if (!cv || !nv) return;
   U2V.inRender = true;
   try {
-    nv.canvas.width = cv.width; nv.canvas.height = cv.height;      // the live frame takes the section's size
+    // ZOOM BY CROPPING, not by moving the camera: a camera zoom clips the glass surface at the near
+    // plane. The frame is drawn v.zoom times larger than the section and its centre is copied in.
+    const W = cv.width, H = cv.height, z = v.zoom;
+    nv.canvas.width = Math.round(W * z); nv.canvas.height = Math.round(H * z);
     for (const h of ["lh", "rh"]) { const m = hemis[h] && hemis[h].mesh; if (m) m.visible = (v.hemi === "both" || h === v.hemi); }
     for (const [h, m] of Object.entries(U2V.meshes)) m.visible = (h === v.hemi);
-    nv.scene.renderAzimuth = v.az; nv.scene.renderElevation = v.el; nv.scene.volScaleMultiplier = v.zoom;
+    nv.scene.renderAzimuth = v.az; nv.scene.renderElevation = v.el; nv.scene.volScaleMultiplier = 1;
     nv.drawScene();
     const ctx = cv.getContext("2d");
-    ctx.clearRect(0, 0, cv.width, cv.height);
-    ctx.drawImage(nv.canvas, 0, 0);
+    ctx.clearRect(0, 0, W, H);
+    ctx.drawImage(nv.canvas, Math.round((nv.canvas.width - W) / 2), Math.round((nv.canvas.height - H) / 2), W, H, 0, 0, W, H);
   } catch (e) { console.warn("three views:", e); }
   U2V.inRender = false;
 }

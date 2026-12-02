@@ -193,9 +193,19 @@
   body[data-u2mode="grid"] #centroidPanel, body[data-u2mode="views"] #centroidPanel { left:14px; right:auto; bottom:14px; width:304px; }
   body[data-u2mode="grid"] #centroidPanel canvas, body[data-u2mode="views"] #centroidPanel canvas { width:276px; height:124px; }
   body[data-u2mode="grid"] #ctlBody, body[data-u2mode="views"] #ctlBody { max-height:calc(100vh - 320px); }
-  /* the three views: one row, the captures as wide as the panel allows */
-  #u2gg.views { grid-template-columns:repeat(3, 1fr); align-items:start; }
-  #u2gg figure.view { cursor:default; }
+  /* THE THREE LIVE VIEWS: the screen right of the control panel, the top view on the left, the two
+     laterals stacked on the right; the live canvas is hidden under them and drawn into them */
+  #u2views { position:fixed; top:14px; right:14px; bottom:30px; left:332px; z-index:3; display:none;
+             grid-template-columns:1.15fr 1fr; grid-template-rows:1fr 1fr; gap:10px; }
+  #u2views.on { display:grid; }
+  #u2views figure { margin:0; position:relative; min-width:0; min-height:0; border-radius:10px; overflow:hidden;
+                    border:1px solid rgba(255,255,255,.10); cursor:grab; touch-action:none; }
+  #u2views figure:active { cursor:grabbing; }
+  #u2views figure[data-v="top"] { grid-row:1 / 3; }
+  #u2views figure canvas { display:block; width:100%; height:100%; }
+  #u2views figure span { position:absolute; left:10px; top:8px; font-size:11px; color:var(--muted); pointer-events:none; }
+  body[data-u2mode="views"] #brain canvas { visibility:hidden; }
+  body[data-u2mode="views"] #prov { display:none !important; }    /* the run box would sit on the right lateral */
   body[data-u2mode="overlay"] #centroidPanel { display:none !important; }
   body[data-u2mode="overlay"] #prov { display:none !important; }
   #u2cens { position:fixed; inset:0; z-index:6; display:none; pointer-events:none; }
@@ -4187,6 +4197,7 @@ const u2SingleElectrodes = updateElectrodes;
 const u2Want = () => UI2.sel.size ? UI2.sel : new Set(u2Defs().map(d => d.cluster));
 updateElectrodes = function () {
   if (UI2.on && UI2.mode === "heldout") return hoElectrodes();
+  if (U2V.on) return u2vMeshes();            // the three live views: one mesh per hemisphere set
   if (!UI2.on || UI2.report || !state.showElec) return u2SingleElectrodes();
   if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
   const defs = u2Defs(), K = defs.length;
@@ -4271,7 +4282,7 @@ function u2Build() {
         <button type="button" data-m="single" class="on">one</button>
         <button type="button" data-m="overlay">overlay</button>
         <button type="button" data-m="grid">grid</button>
-        <button type="button" data-m="views" title="the left hemisphere from the left, both from the top, the right from the right - one capture each, like the cluster cards (key o)">three views</button>
+        <button type="button" data-m="views" title="three live views: the top, the right hemisphere from the right, the left from the left - drag and scroll each (key o)">three views</button>
         <button type="button" data-m="heldout" title="where a type's electrodes land when a model that never saw their patient places them">held-out</button>
       </div>
       <div class="segs" id="u2gridby" style="display:none;margin-top:4px">
@@ -4316,6 +4327,7 @@ function u2Build() {
   const c = document.createElement("div");
   c.id = "u2cens";
   document.body.appendChild(c);
+  u2vBuild();                                 // the three live views' canvases
   window.addEventListener("resize", () => { if (UI2.mode === "overlay") u2Cens(); });
 }
 
@@ -4606,8 +4618,9 @@ function u2Note() {
   n.innerHTML = UI2.mode === "heldout"
     ? hoNote()
     : UI2.mode === "views"
-    ? "The brain as it is set, from three sides: the left hemisphere from the left, both from the top, the "
-      + "right from the right. Captured again on every change (clusters, colour, K, loading). Key <b>o</b>."
+    ? "Three live views of the same brain: the top with both hemispheres, the right hemisphere from the right, "
+      + "the left from the left. Drag turns and scroll zooms the view under the mouse; the contacts follow every "
+      + "change in all three. Key <b>o</b>."
     : UI2.mode === "single"
     ? "The selected clusters on the glass brain, every cluster when none is selected." + (relForK() ? " The coloured % on a chip: its drawn contacts "
         + "that get the same component from both trial halves (green ≥ 70, amber ≥ 50)." : "")
@@ -4669,7 +4682,7 @@ function u2ClickChip(mapId, cid) {
   if (UI2.sel.has(cid)) UI2.sel.delete(cid); else UI2.sel.add(cid);
   const only = UI2.sel.size === 1 ? u2Defs().find(x => UI2.sel.has(x.cluster)) : null;
   u2Pick(only ? only.id : mapId);
-  if ((UI2.mode === "grid" || UI2.mode === "views") && UI2.gridOpen) u2Grid();
+  if (UI2.mode === "grid" && UI2.gridOpen) u2Grid();
 }
 
 // ADJUSTED RAND INDEX over two labelings of the same electrodes: 1 is the same
@@ -4725,7 +4738,7 @@ async function u2GoRun(id) {
   } finally {
     u2Lock(false);
     u2Sync();
-    if ((UI2.mode === "grid" || UI2.mode === "views") && UI2.gridOpen) u2Grid();
+    if (UI2.mode === "grid" && UI2.gridOpen) u2Grid();
   }
 }
 
@@ -4733,7 +4746,9 @@ function u2SetMode(m) {
   const was = UI2.mode;
   UI2.mode = m;
   if (was === "heldout" && m !== "heldout") hoLeave();
-  if (m === "grid" || m === "views") { u2Sync(); drawCentroid(); u2Grid(); }   // u2Grid hands "views" to u2Views
+  if (was === "views" && m !== "views") u2vClose();
+  if (m === "grid") { u2Sync(); drawCentroid(); u2Grid(); }
+  else if (m === "views") { u2CloseGrid(); u2Sync(); drawCentroid(); u2vOpen(); }
   else if (m === "heldout") { u2CloseGrid(); u2Sync(); hoEnter(); }
   else { u2CloseGrid(); updateElectrodes(); u2Sync(); drawCentroid(); }
 }
@@ -4809,59 +4824,126 @@ async function u2Snap(p, box, w) {
            rows: one ? (D.sizes || {})[String(cid)] : undefined, dom: one ? u2Dom(T.pat[cid]) : null };
 }
 
-// ── THREE VIEWS (2026-12-02, Lora: "see the brains in 2 orientations at the same time: left only,
-// right only and top view, similar to cluster cards"). The live brain captured three times - the
-// left hemisphere from the left, both from the top, the right hemisphere from the right - and laid
-// side by side in the grid panel. Everything that re-captures the grid (chips, K, run, slider,
-// colour) re-captures these, so the panels always show the brain as it is set. Key o.
-const U2_VIEWS = [["lh", 90, 0, "left lateral", "left hemisphere only"],
-                  ["both", 0, 90, "top", "both hemispheres"],
-                  ["rh", 270, 0, "right lateral", "right hemisphere only"]];
-async function u2Views() {
-  if (UI2.busy || !RUN) return;
-  const seq = ++UI2.seq;
-  UI2.gridOpen = true;
-  $("u2grid").classList.add("on");
-  document.body.classList.add("u2gridon");
-  const cur = u2Split(RUN0.id);
-  u2Head("Three views", `${U2_MLABEL[cur.method] || cur.method} · ${REP_LABEL[cur.fset] || cur.fset} · K=${KSEL} · ${u2PosLabel()}`,
-         "capturing…");
-  $("u2gh").querySelectorAll('button[data-v]:not([data-v="close"])').forEach(b => b.remove());   // fixed angles here
-  const gg = $("u2gg");
-  gg.classList.add("views");
-  gg.innerHTML = U2_VIEWS.map(([h, az, el, title, sub], i) =>
-    `<figure data-i="${i}" class="view"><div class="miss">…</div>
-       <div class="cap"><b>${u2esc(title)}</b><span class="lab">${u2esc(sub)}</span></div></figure>`).join("");
-  u2Lock(true);
-  const W = Math.max(300, Math.min(900, Math.round(canvasEl.width / 2)));
-  const az0 = nv.scene.renderAzimuth, el0 = nv.scene.renderElevation;
-  try {
-    for (let i = 0; i < U2_VIEWS.length; i++) {
-      if (seq !== UI2.seq) return;
-      const [h, az, el] = U2_VIEWS[i];
-      farHemi(h);                                   // one hemisphere for a lateral view, both from the top
-      const im = await captureView(az, el, W, true);
-      const fig = gg.querySelector(`figure[data-i="${i}"]`);
-      if (fig && im && im.data) {
-        const img = document.createElement("img");
-        img.src = im.data; img.alt = U2_VIEWS[i][3];
-        fig.querySelector(".miss, img").replaceWith(img);
-      }
-      const pr = $("u2prog"); if (pr) pr.textContent = `${i + 1} / ${U2_VIEWS.length}`;
-    }
-    const pr = $("u2prog"); if (pr) pr.textContent = "the brain as it is set, from three sides";
-  } finally {
-    farHemi("both");
-    try { nv.scene.renderAzimuth = az0; nv.scene.renderElevation = el0; nv.drawScene(); } catch (e) {}
-    u2Lock(false);
+// ── THREE LIVE VIEWS (2026-12-02, Lora: "bigger, in the same look as the single brain, the screen
+// right of the header split in three; drag / scroll per view; electrodes refreshed in all three").
+// ONE Niivue scene, drawn three times per refresh into three canvases: the top (both hemispheres)
+// on the left, the right hemisphere from the right and the left from the left stacked on the right.
+// Each view keeps its own camera - drag turns it, scroll zooms it. The contacts are built once per
+// change as three meshes (left / right / both) and switched per view, so nothing is rebuilt while
+// dragging; any redraw of the live scene marks the three for a refresh. Key o.
+const U2V = { on:false, dirty:false, raf:null, drag:null, size:null, inRender:false, meshes:{},
+  views:[{ id:"top", hemi:"both", az:0, el:90, zoom:1.5, label:"top \u00b7 both hemispheres" },
+         { id:"rh", hemi:"rh", az:270, el:0, zoom:1.4, label:"right lateral \u00b7 right hemisphere" },
+         { id:"lh", hemi:"lh", az:90, el:0, zoom:1.4, label:"left lateral \u00b7 left hemisphere" }] };
+function u2vBuild() {
+  const box = document.createElement("div");
+  box.id = "u2views";
+  box.innerHTML = U2V.views.map(v =>
+    `<figure data-v="${v.id}"><canvas></canvas><span>${u2esc(v.label)}</span></figure>`).join("");
+  document.body.appendChild(box);
+  for (const v of U2V.views) {
+    const fig = box.querySelector(`figure[data-v="${v.id}"]`);
+    fig.onpointerdown = e => {
+      U2V.drag = { v, x:e.clientX, y:e.clientY, az:v.az, el:v.el };
+      fig.setPointerCapture(e.pointerId); e.preventDefault();
+    };
+    fig.onpointermove = e => {
+      const d = U2V.drag; if (!d || d.v !== v) return;
+      v.az = ((d.az + (e.clientX - d.x) * 0.5) % 360 + 360) % 360;
+      v.el = Math.max(-90, Math.min(90, d.el + (e.clientY - d.y) * 0.5));
+      u2vRender(v);
+    };
+    fig.onpointerup = fig.onpointercancel = () => { U2V.drag = null; };
+    fig.onwheel = e => {
+      e.preventDefault();
+      v.zoom = Math.max(0.3, Math.min(6, v.zoom * (e.deltaY < 0 ? 1.1 : 1 / 1.1)));
+      u2vRender(v);
+    };
   }
+  window.addEventListener("resize", () => { if (U2V.on) { u2vSize(); U2V.dirty = true; } });
+}
+function u2vSize() {
+  const dpr = window.devicePixelRatio || 1;
+  for (const v of U2V.views) {
+    const cv = document.querySelector(`#u2views figure[data-v="${v.id}"] canvas`);
+    const r = cv.getBoundingClientRect();
+    cv.width = Math.max(2, Math.round(r.width * dpr)); cv.height = Math.max(2, Math.round(r.height * dpr));
+  }
+}
+// the contacts, as three meshes: the left hemisphere's, the right's, both - the lateral views show
+// one side's dots only, as the cluster cards do
+function u2vMeshes() {
+  for (const m of Object.values(U2V.meshes)) { try { nv.removeMesh(m); } catch (e) {} }
+  U2V.meshes = {};
+  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
+  if (state.showElec) {
+    const defs = u2Defs(), K = defs.length, pos = new Map(defs.map((d, i) => [d.cluster, i]));
+    const was = HEMI_ONLY;
+    for (const h of ["lh", "rh", "both"]) {
+      HEMI_ONLY = h === "both" ? null : h;
+      const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
+                       hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id);
+      if (m) { m.visible = false; nv.addMesh(m); U2V.meshes[h] = m; }
+    }
+    HEMI_ONLY = was;
+    elecMesh = U2V.meshes.both || null;        // what the page's own removal finds
+  }
+  U2V.dirty = true;
+}
+function u2vRender(v) {
+  const cv = document.querySelector(`#u2views figure[data-v="${v.id}"] canvas`);
+  if (!cv || !nv) return;
+  U2V.inRender = true;
+  try {
+    nv.canvas.width = cv.width; nv.canvas.height = cv.height;      // the live frame takes the section's size
+    for (const h of ["lh", "rh"]) { const m = hemis[h] && hemis[h].mesh; if (m) m.visible = (v.hemi === "both" || h === v.hemi); }
+    for (const [h, m] of Object.entries(U2V.meshes)) m.visible = (h === v.hemi);
+    nv.scene.renderAzimuth = v.az; nv.scene.renderElevation = v.el; nv.scene.volScaleMultiplier = v.zoom;
+    nv.drawScene();
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    ctx.drawImage(nv.canvas, 0, 0);
+  } catch (e) { console.warn("three views:", e); }
+  U2V.inRender = false;
+}
+function u2vLoop() {
+  if (!U2V.on) return;
+  if (U2V.dirty) { U2V.dirty = false; for (const v of U2V.views) u2vRender(v); }
+  U2V.raf = requestAnimationFrame(u2vLoop);
+}
+function u2vOpen() {
+  if (U2V.on) return;
+  U2V.on = true;
+  U2V.size = { w: nv.canvas.width, h: nv.canvas.height, az: nv.scene.renderAzimuth,
+               el: nv.scene.renderElevation, zoom: nv.scene.volScaleMultiplier };
+  if (!nv.__u2vDraw) {                       // any redraw of the live scene marks the views for a refresh
+    nv.__u2vDraw = nv.drawScene.bind(nv);
+    nv.drawScene = function () { const r = nv.__u2vDraw(); if (U2V.on && !U2V.inRender) U2V.dirty = true; return r; };
+  }
+  $("u2views").classList.add("on");
+  u2vSize();
+  u2vMeshes();
+  u2vLoop();
+}
+function u2vClose() {
+  if (!U2V.on) return;
+  U2V.on = false;
+  if (U2V.raf) cancelAnimationFrame(U2V.raf);
+  U2V.raf = null; U2V.drag = null;
+  $("u2views").classList.remove("on");
+  for (const m of Object.values(U2V.meshes)) { try { nv.removeMesh(m); } catch (e) {} }
+  U2V.meshes = {}; elecMesh = null;
+  for (const h of ["lh", "rh"]) { const m = hemis[h] && hemis[h].mesh; if (m) m.visible = true; }
+  const s = U2V.size;
+  if (s) { nv.scene.renderAzimuth = s.az; nv.scene.renderElevation = s.el; nv.scene.volScaleMultiplier = s.zoom; }
+  try { nv.resizeListener(); } catch (e) { if (s) { nv.canvas.width = s.w; nv.canvas.height = s.h; } }
 }
 
 // ── HOLD r TO ROTATE (2026-12-02, Lora): the brain turns about the vertical axis while r is held,
 // a full turn in 12 seconds; released, it stays where it is. The live canvas only.
 let U2_ROT = null;
 function u2RotStart() {
-  if (U2_ROT || UI2.gridOpen) return;
+  if (U2_ROT || UI2.gridOpen || U2V.on) return;
   let last = performance.now();
   const step = now => {
     if (!U2_ROT) return;
@@ -4925,7 +5007,6 @@ function u2CloseGrid() {
 
 async function u2Grid() {
   if (UI2.busy || !RUN) return;
-  if (UI2.mode === "views") return u2Views();       // the same panel, three fixed views of the live brain
   const seq = ++UI2.seq;
   UI2.gridOpen = true;
   $("u2grid").classList.add("on");
@@ -4940,7 +5021,6 @@ async function u2Grid() {
        : UI2.gridBy === "algorithms" ? "The same position, three algorithms"
        : "The same position, four feature sets", what, "capturing…");
   const gg = $("u2gg");
-  gg.classList.remove("views");
   gg.innerHTML = panels.map((p, i) =>
     `<figure data-i="${i}" style="--c:${u2CSS(u2Hue(p.pos, p.K))}">
        <div class="miss">…</div>
@@ -5188,7 +5268,7 @@ function u2Keys(e) {
     if (d) {
       UI2.sel = new Set([d.cluster]);
       u2Pick(d.id);
-      if ((UI2.mode === "grid" || UI2.mode === "views") && UI2.gridOpen) u2Grid();
+      if (UI2.mode === "grid" && UI2.gridOpen) u2Grid();
     }
   } else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
     const r = u2Run(cur.method, step(U2_FSETS, cur.fset, e.key === "ArrowDown" ? 1 : -1));

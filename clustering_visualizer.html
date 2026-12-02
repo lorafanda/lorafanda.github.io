@@ -1091,6 +1091,15 @@ function patientIndex() {
 // Golden-angle hue spacing: with 27 patients an ordered ramp is half a cohort of
 // near-identical greens, and nobody reads identity off a ramp anyway - what is read is
 // "same" or "different", which wants separation.
+// The Desikan-Killiany region of a contact (contacts.json dk / dk_regions / dk_colours, written by
+// make_coverage_bundle.add_dk_fields: the largest-weight cortical label of its BIDS electrodes table,
+// FreeSurfer's colours); grey where it has none, or the bundle has no DK fields (2026-12-02).
+function dkRGB(i) {
+  const d = CONTACTS.dk, names = CONTACTS.dk_regions, cols = CONTACTS.dk_colours;
+  const k = d ? d[i] : -1;
+  if (k === undefined || k < 0 || !names || !cols || !cols[names[k]]) return [154, 160, 170];
+  return cols[names[k]];
+}
 function patientRGB(pid) {
   const i = patientIndex().get(pid);
   if (i === undefined) return [190, 190, 196];
@@ -1185,6 +1194,7 @@ function updateElectrodes() {
     // cluster that is one patient's strip is a solid block of one hue here and invisible
     // in the cluster colouring.
     if (state.elecColour === "patient") colr = patientRGB(CONTACTS.patient[i]);
+    else if (state.elecColour === "dk") colr = dkRGB(i);
     // 1/K is uniform loading (0.14 at K=7); below that a contact is expressing
     // nothing in particular and is drawn at the floor size rather than vanishing.
     let w = 1, r = 1.73;

@@ -1198,7 +1198,7 @@ function updateElectrodes() {
     else if (state.elecColour === "dk") colr = dkRGB(i);
     // 1/K is uniform loading (0.14 at K=7); below that a contact is expressing
     // nothing in particular and is drawn at the floor size rather than vanishing.
-    let w = 1, r = 1.73;
+    let w = 1, r = 1.73, gl = 1;
     if (load) {
       const lv = load[i];
       if (lv === null || lv === undefined) continue;
@@ -1211,22 +1211,23 @@ function updateElectrodes() {
       const Kd = Math.round(1 / uni), lead = lv >= 1 ? 1e9 : lv * (Kd - 1) / (1 - lv);
       w = Math.max(0, Math.min(1, (lead - 1) / (34 - 1)));
       r = 1.05 + 2.18 * w;
-      // Below a lead of 6 the contact is not clearly expressing this component, so it fades
-      // toward grey as well as shrinking. Size alone is a weak cue at these radii - two
-      // contacts one step apart differ by a fraction of a millimetre on screen - and
-      // colour carries the same quantity where size cannot.
-      if (lead < 6) {
-        const g = Math.max(0, Math.min(1, (lead - 1) / (6 - 1)));
-        const GREY = 148;
-        colr = [Math.round(GREY + (colr[0] - GREY) * g),
-                Math.round(GREY + (colr[1] - GREY) * g),
-                Math.round(GREY + (colr[2] - GREY) * g)];
+      // Below a lead of 6 the contact is not clearly expressing this component, so it fades toward
+      // a LIGHT grey and turns translucent, with the square of the ramp: a lead of 3 is mostly grey,
+      // only near 6 is it full colour. The contacts bunch between leads 2 and 6, and a linear mix
+      // toward mid grey left them all looking coloured (2026-12-03). Size alone is a weak cue at
+      // these radii - two contacts one step apart differ by a fraction of a millimetre on screen.
+      gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);
+      if (gl < 1) {
+        const GREY = 205;
+        colr = [Math.round(GREY + (colr[0] - GREY) * gl),
+                Math.round(GREY + (colr[1] - GREY) * gl),
+                Math.round(GREY + (colr[2] - GREY) * gl)];
       }
     }
     const [x, y, z] = CONTACTS.xyz[i];
     for (const o of _OCT) pts.push(x + o[0]*r, y + o[1]*r, z + o[2]*r);
     for (const f of _OCTF) tris.push(vi + f[0], vi + f[1], vi + f[2]);
-    const al = load ? Math.round(90 + 165 * w) : 255;
+    const al = load ? Math.round(255 * (0.35 + 0.65 * gl)) : 255;   // translucent below a lead of 6, opaque above
     for (let j = 0; j < _OCT.length; j++) cols.push(colr[0], colr[1], colr[2], al);
     vi += _OCT.length;
   }

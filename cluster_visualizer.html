@@ -132,6 +132,27 @@
                   font-variant-numeric:tabular-nums; }
   #ui2 .u2c:hover .ck { color:var(--fg); }
   #ui2 .u2c.on .ck { color:rgba(0,0,24,.6); margin-left:4px; }
+  /* THE TOUR: a spotlight (a hole in a dimming shadow) and a card beside it */
+  #u2tour { position:fixed; inset:0; z-index:60; display:none; }
+  #u2tour.on { display:block; }
+  #u2tour .spot { position:absolute; border-radius:10px; pointer-events:none;
+                  box-shadow:0 0 0 9999px rgba(0,0,0,.62), 0 0 0 2px var(--accent), 0 0 18px rgba(90,176,255,.6);
+                  transition:left .55s ease, top .55s ease, width .55s ease, height .55s ease; }
+  #u2tour .card { position:absolute; width:360px; background:var(--panel-bg); backdrop-filter:blur(8px);
+                  border:1px solid rgba(255,255,255,.14); border-radius:12px; padding:12px 14px;
+                  box-shadow:0 8px 30px rgba(0,0,0,.5); transition:left .55s ease, top .55s ease;
+                  font-size:12.5px; line-height:1.5; }
+  #u2tour .card .n { font-size:10.5px; color:var(--muted); letter-spacing:.5px; text-transform:uppercase; }
+  #u2tour .card h4 { margin:2px 0 6px; font-size:14px; }
+  #u2tour .card p { margin:0 0 10px; color:var(--fg); }
+  #u2tour .card .bar { height:3px; background:rgba(255,255,255,.12); border-radius:2px; margin:0 0 10px; }
+  #u2tour .card .bar i { display:block; height:100%; background:var(--accent); border-radius:2px; transition:width .4s ease; }
+  #u2tour .card .btns { display:flex; gap:6px; justify-content:flex-end; }
+  #u2tour .card button { background:#15161b; color:var(--fg); border:1px solid rgba(255,255,255,.16);
+                         border-radius:7px; padding:5px 11px; font:inherit; font-size:12px; cursor:pointer; }
+  #u2tour .card button.on { background:var(--accent); color:#001; border-color:var(--accent); font-weight:600; }
+  #u2tour .card button:disabled { opacity:.4; cursor:default; }
+  #hint .tourbtn { cursor:pointer; color:var(--accent); }
   /* the legend of the "by DK region" colouring: the regions present, most contacts first */
   #ui2 .u2dk { display:flex; flex-wrap:wrap; gap:2px 9px; max-height:150px; overflow-y:auto; font-size:10px;
                color:var(--muted); margin-top:4px; }
@@ -498,7 +519,7 @@
   </div>
 
   <div id="prov">—</div>
-  <div id="hint">drag rotate · scroll zoom · <b>←&nbsp;→</b> cluster · <b>↑&nbsp;↓</b> feature set · <b>1 2 3</b> algorithm · <b>g</b> grid · <b>o</b> three views · <b>r</b> hold to rotate · <b>v</b> electrodes · <b>h</b> panels · <b>c</b> controls</div>
+  <div id="hint">drag rotate · scroll zoom · <b>←&nbsp;→</b> cluster · <b>↑&nbsp;↓</b> feature set · <b>1 2 3</b> algorithm · <b>g</b> grid · <b>o</b> three views · <b>r</b> hold to rotate · <b>v</b> electrodes · <b>h</b> panels · <b>c</b> controls · <b class="tourbtn" id="u2tourBtn" title="the tour: what the numbers mean">?</b> tour</div>
 
 <script>
 // SAFARI BEFORE 16.4 HAS NO DecompressionStream, and Niivue gunzips the GIfTI data
@@ -4974,6 +4995,144 @@ function u2vClose() {
   try { nv.resizeListener(); } catch (e) { if (s) { nv.canvas.width = s.w; nv.canvas.height = s.h; } }
 }
 
+// ── THE TOUR (2026-12-03, Lora: "a nice demo click by click animated visual in the beginning for
+// those who want to know how to use the site, mainly on what the values mean"). A spotlight flies
+// from control to control with a card that says what the numbers mean, and clicks for the viewer
+// where a click shows it (a chip, the slider, the colour switch). First visit only, the ? in the
+// hint replays it; Esc skips, arrows and Enter step. Held-out and grid are left out for now.
+const tourSleep = ms => new Promise(r => setTimeout(r, ms));
+async function tourChips() {
+  const b = document.querySelector("#u2chips button");
+  if (!b) return;
+  b.click(); await tourSleep(1500); b.click(); await tourSleep(500);
+}
+async function tourSlider() {
+  const s = $("minLoad");
+  if (!s || s.disabled) return;
+  for (const v of ["35", "0"]) {
+    s.value = v;
+    s.dispatchEvent(new Event("input", { bubbles: true }));
+    s.dispatchEvent(new Event("change", { bubbles: true }));
+    await tourSleep(1500);
+  }
+}
+async function tourColour() {
+  for (const c of ["patient", "dk", "cluster"]) {
+    const b = document.querySelector(`#u2colour button[data-c="${c}"]`);
+    if (b) b.click();
+    await tourSleep(1600);
+  }
+}
+const U2_TOUR = [
+  { el: "#ctlHead", title: "What this page is",
+    text: "One clustering of the language-task electrodes at a time, on a glass brain. A run is a feature set "
+        + "(how each electrode's response is described) times an algorithm. This tour says what the numbers mean. "
+        + "Esc skips it, the ? at the bottom brings it back." },
+  { el: "#u2runs", title: "Runs: feature set \u00d7 algorithm",
+    text: "Rows are feature sets, columns are algorithms, the ticked cell is the run on screen. The grey digit in "
+        + "every cell is the highest K at which no cluster is over half one patient, at the minimum loading set "
+        + "below. Clicking a cell switches runs and lands on the matched cluster." },
+  { el: "#kRow", title: "K, the number of clusters",
+    text: "The marked K is the published cut; the others re-cut the same run from its sweep. Every number on the "
+        + "page follows the K shown." },
+  { el: "#u2chips", title: "The clusters", do: tourChips,
+    text: "One chip per cluster, in figure order (#1 is the first block of FIG 1). The number is the contacts "
+        + "drawn at the minimum loading; a red star means one patient holds more than half of them. Nothing "
+        + "selected draws every cluster; a click narrows to that cluster, another click drops it again." },
+  { rect: () => ({ left: 330, top: 70, width: Math.max(200, innerWidth - 330 - 360), height: Math.max(200, innerHeight - 190) }),
+    title: "The contacts",
+    text: "Colour is the cluster. How strong the colour is says how decisively the contact belongs: its top "
+        + "loading's lead over the other components. Below a lead of 6 it fades to grey and turns translucent. "
+        + "Size says how typical its response is of its cluster: the closest to the cluster's centroid are "
+        + "the largest." },
+  { el: "#u2loadwrap", title: "Minimum loading", do: tourSlider,
+    text: "A loading is the share of a contact's response on its component; the shares sum to 1 over the K "
+        + "components, so the green mark, 1/K, is chance. The slider hides contacts below the minimum; the chip "
+        + "counts and the grey K in the matrix follow it. Hard partitions (k-means, Ward) have no loadings." },
+  { el: "#u2colour", title: "Contact colour", do: tourColour,
+    text: "By patient gives every patient a hue, to see when a cluster is one patient's strip. By DK region "
+        + "colours each contact by its Desikan-Killiany region, the largest-weight cortical label of its "
+        + "electrodes table or the parcel whose white matter it sits in, in FreeSurfer's colours, with a "
+        + "legend of the regions present." },
+  { el: "#centroidPanel", title: "The centroid",
+    text: "The cluster's mean time-frequency response per condition, audio, picture, reading, over its members "
+        + "above the minimum loading, weighted by loading, on the representation chosen under Centroid on. "
+        + "The band is one SD." },
+  { el: "#u2mode", title: "Views",
+    text: "One draws the selected clusters. Overlay draws several, a contact in more than one of them white. "
+        + "Three views (key o) shows the top and both laterals at once. Keys: arrows for cluster and feature set, "
+        + "1 2 3 for the algorithm, r held turns the brain." },
+];
+const TOUR = { i: -1, on: false, running: false };
+function u2TourBuild() {
+  const t = document.createElement("div");
+  t.id = "u2tour";
+  t.innerHTML = `<div class="spot"></div><div class="card"><div class="n"></div><h4></h4><p></p>
+    <div class="bar"><i></i></div><div class="btns"><button type="button" data-a="back">back</button>
+    <button type="button" data-a="skip">skip</button><button type="button" data-a="next" class="on">next</button></div></div>`;
+  document.body.appendChild(t);
+  t.querySelectorAll("button").forEach(b => { b.onclick = () => {
+    const a = b.dataset.a;
+    if (a === "next") u2TourGo(TOUR.i + 1); else if (a === "back") u2TourGo(TOUR.i - 1); else u2TourEnd();
+  }; });
+  window.addEventListener("keydown", e => {
+    if (e.target && (e.target.tagName === "SELECT" || e.target.tagName === "INPUT")) return;
+    if (!TOUR.on) { if (e.key === "?") { u2TourStart(); e.preventDefault(); } return; }
+    if (e.key === "Escape") u2TourEnd();
+    else if (e.key === "ArrowRight" || e.key === "Enter") u2TourGo(TOUR.i + 1);
+    else if (e.key === "ArrowLeft") u2TourGo(TOUR.i - 1);
+    else return;
+    e.preventDefault(); e.stopPropagation();
+  }, true);
+  window.addEventListener("resize", () => { if (TOUR.on) u2TourPlace(); });
+}
+function u2TourStart() {
+  if (!$("u2tour")) u2TourBuild();
+  if (UI2.mode !== "single") u2SetMode("single");
+  TOUR.on = true;
+  $("u2tour").classList.add("on");
+  u2TourGo(0);
+}
+function u2TourEnd() {
+  TOUR.on = false; TOUR.i = -1;
+  const t = $("u2tour"); if (t) t.classList.remove("on");
+  try { localStorage.setItem("u2tour", "seen"); } catch (e) {}
+}
+async function u2TourGo(i) {
+  if (!TOUR.on || TOUR.running) return;
+  if (i >= U2_TOUR.length) return u2TourEnd();
+  if (i < 0) i = 0;
+  TOUR.i = i; TOUR.running = true;
+  const s = U2_TOUR[i], t = $("u2tour");
+  t.querySelector(".n").textContent = `${i + 1} / ${U2_TOUR.length}`;
+  t.querySelector("h4").textContent = s.title;
+  t.querySelector("p").textContent = s.text;
+  t.querySelector(".bar i").style.width = `${100 * (i + 1) / U2_TOUR.length}%`;
+  t.querySelector('button[data-a="back"]').disabled = i === 0;
+  t.querySelector('button[data-a="next"]').textContent = i === U2_TOUR.length - 1 ? "done" : "next";
+  const el = s.el ? document.querySelector(s.el) : null;
+  if (el && el.scrollIntoView) el.scrollIntoView({ block: "nearest" });
+  u2TourPlace();
+  if (s.do) { try { await s.do(); } catch (e) {} u2TourPlace(); }
+  TOUR.running = false;
+}
+function u2TourPlace() {
+  const s = U2_TOUR[TOUR.i]; if (!s) return;
+  const t = $("u2tour"), spot = t.querySelector(".spot"), card = t.querySelector(".card");
+  const el = s.el ? document.querySelector(s.el) : null;
+  const pad = s.pad === undefined ? 6 : s.pad;
+  const r = s.rect ? s.rect() : (el ? el.getBoundingClientRect()
+                               : { left: innerWidth / 2 - 150, top: innerHeight / 2 - 100, width: 300, height: 200 });
+  const x = r.left - pad, y = r.top - pad, w = r.width + 2 * pad, h = r.height + 2 * pad;
+  Object.assign(spot.style, { left: x + "px", top: y + "px", width: w + "px", height: h + "px" });
+  // the card sits right of the spot when there is room, else below it, else above
+  const cw = 360, ch = card.offsetHeight || 220;
+  let cx = x + w + 14, cy = y;
+  if (cx + cw > innerWidth - 10) { cx = Math.min(x, innerWidth - cw - 10); cy = y + h + 14; }
+  if (cy + ch > innerHeight - 10) cy = Math.max(10, y - ch - 14);
+  Object.assign(card.style, { left: Math.max(10, cx) + "px", top: Math.max(10, cy) + "px" });
+}
+
 // ── HOLD r TO ROTATE (2026-12-02, Lora): the brain turns about the vertical axis while r is held,
 // a full turn in 12 seconds; released, it stays where it is. The live canvas only.
 let U2_ROT = null;
@@ -5794,6 +5953,11 @@ async function ui2Init() {
   u2LoadShare().then(() => { if (UI2.on) u2Runs(); });   // the grey K in the run cells, once the file lands
   drawCentroid();          // sizes the canvas for the view and draws the ring if needed
   document.body.classList.add("u2ready");   // the panel, the run box and the hint appear
+  // the tour, on a first visit, once the brain is up; the ? in the hint replays it
+  const tb = $("u2tourBtn"); if (tb) tb.onclick = () => u2TourStart();
+  let seen = false;
+  try { seen = localStorage.getItem("u2tour") === "seen"; } catch (e) {}
+  if (!seen) setTimeout(() => { if (!UI2.busy && !TOUR.on) u2TourStart(); }, 1500);
 }
 
 boot().catch(e => {

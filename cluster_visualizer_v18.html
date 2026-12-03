@@ -4233,70 +4233,115 @@ const u2CSS = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // ── the contact geometry, with the cluster set as an argument ────────────────
 // updateElectrodes() draws ONE cluster of the current run. The overlay and every grid
 // cell need the same dots for an arbitrary (labels, loadings, set of clusters), so the
-// loop lives here once: the same icosphere, the same loading gate, the same size and
-// grey ramp. A contact in more than one SELECTED cluster is drawn white and larger —
-// the overlap is what the overlay exists to show.
+// loop lives here once: the same sphere, the same loading gate, the same size and
+// grey ramp.
+// THE PIE (2026-12-03, Lora: "if an electrode is in multiple clusters, use multiple parts of the sphere with
+// different colours, like a pie"): a contact in several drawn clusters is one sphere cut into wedges round
+// the left-right axis - the pie faces a lateral view - one wedge per cluster, its angle the share of that
+// loading among them, the strongest first from the top. The sphere is U2_SEG meridians x U2_RING rings;
+// vertices are shared inside a wedge and split at its edges, so the colour boundary is crisp and the
+// shading smooth. A contact in one cluster is the same sphere in one colour.
+const U2_SEG = 24, U2_RING = 6;
+const U2_UNIT = (() => {            // the unit sphere's ring points, [ring t - 1][meridian s] -> [x, y, z]
+  const P = [];
+  for (let t = 1; t < U2_RING; t++) {
+    const ph = Math.PI * t / U2_RING, row = [];
+    for (let s = 0; s < U2_SEG; s++) {
+      const th = 2 * Math.PI * s / U2_SEG;
+      row.push([Math.cos(ph), Math.sin(ph) * Math.sin(th), Math.sin(ph) * Math.cos(th)]);
+    }
+    P.push(row);
+  }
+  return P;
+})();
+// one wedge: the columns from meridian sa to meridian sb (the whole sphere when sb - sa === U2_SEG), colour c;
+// returns the next free vertex index. Triangles wind counter-clockwise seen from outside (Niivue culls the back).
+function u2Wedge(pts, tris, cols, vi, x, y, z, r, sa, sb, c) {
+  const full = sb - sa === U2_SEG, nm = full ? U2_SEG : sb - sa + 1;
+  const put = (ux, uy, uz) => { pts.push(x + ux * r, y + uy * r, z + uz * r); cols.push(c[0], c[1], c[2], 255); };
+  const p0 = vi, p1 = vi + 1;                       // the poles, +x and -x
+  put(1, 0, 0); put(-1, 0, 0);
+  const base = vi + 2;
+  for (let t = 1; t < U2_RING; t++)
+    for (let m = 0; m < nm; m++) { const u = U2_UNIT[t - 1][(sa + m) % U2_SEG]; put(u[0], u[1], u[2]); }
+  const at = (t, m) => base + (t - 1) * nm + (m % nm);
+  for (let m = 0; m < sb - sa; m++) {
+    tris.push(p0, at(1, m + 1), at(1, m));
+    for (let t = 1; t < U2_RING - 1; t++)
+      tris.push(at(t, m), at(t, m + 1), at(t + 1, m),  at(t + 1, m), at(t, m + 1), at(t + 1, m + 1));
+    tris.push(at(U2_RING - 1, m), at(U2_RING - 1, m + 1), p1);
+  }
+  return base + (U2_RING - 1) * nm;
+}
 function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ, G) {
   if (!CONTACTS || !lab || !want || !want.size) return null;
   const tscale = U2_TYP_SCALE();
   const Kn = Math.max(2, Number(K) || Number(KSEL) || 7), floor = Math.max(minLoad, 1 / Kn);
-  const pts = [], tris = [], cols = [];
-  const uni = 1 / Math.max(2, Number(K) || Number(KSEL) || 7);   // chance loading at the K drawn
-  let vi = 0;
+  const items = [];                                  // one per drawn contact, emitted in paint order below
   for (const i of (CONTACTS.cohorts[cohortId] || [])) {
     const L = lab[i];
     if (!Array.isArray(L) || !L.length) continue;
     if (HEMI_ONLY && CONTACTS.hemi[i] !== HEMI_ONLY) continue;
-    // MEMBERSHIP (2026-12-03, Lora: "the same electrode should appear in multiple clusters"): with
-    // the full loadings a contact belongs to every drawn cluster its loading reaches - the slider's
-    // minimum, at least chance 1/K - and is drawn once, in the colour of the one it loads on most
-    // (white in the overlay where it is in several); without them it is its argmax cluster.
+    // MEMBERSHIP (2026-12-03, Lora: "the same electrode should appear in multiple clusters"): with the full
+    // loadings a contact belongs to every drawn cluster its loading reaches - the slider's minimum, at
+    // least chance 1/K; without them it is its argmax cluster(s). hit = [cluster, loading], strongest first.
     let hit, lv = null;
     if (G) {
       hit = [];
-      let best = -1, bj = null;
-      for (const j of want) {
-        const g = G(i, j);
-        if (g != null && g > 0 && g >= floor) { hit.push(j); if (g > best) { best = g; bj = j; } }
-      }
+      for (const j of want) { const g = G(i, j); if (g != null && g > 0 && g >= floor) hit.push([j, g]); }
       if (!hit.length) continue;
-      hit.sort((a, b) => (a === bj ? -1 : b === bj ? 1 : 0));
-      lv = best;
+      hit.sort((a, b) => b[1] - a[1]);
+      lv = hit[0][1];
     } else {
-      hit = L.filter(c => want.has(c));
-      if (!hit.length) continue;
       if (load) { lv = load[i]; if (lv === null || lv === undefined || lv < minLoad) continue; }
+      hit = L.filter(c => want.has(c)).map(c => [c, 1]);
+      if (!hit.length) continue;
     }
-    let colr = colourOf(hit) || [255, 232, 64];
-    // the contact colour switch applies here too (2026-12-02): by patient, by DK region
-    if (state.elecColour === "patient") colr = patientRGB(CONTACTS.patient[i]);
-    else if (state.elecColour === "dk") colr = dkRGB(i);
     let w = 1, r = 1.73, gl = 1;
     if (lv !== null) {
       // the lead over the rest (2026-12-03, the rule of updateElectrodes): 1 at chance, grey below 6, full size at 34
-      const Kd = Math.round(1 / uni), lead = lv >= 1 ? 1e9 : lv * (Kd - 1) / (1 - lv);
+      const lead = lv >= 1 ? 1e9 : lv * (Kn - 1) / (1 - lv);
       w = Math.max(0, Math.min(1, (lead - 1) / (34 - 1)));
       r = 1.05 + 2.18 * w;
-      gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);   // light grey and translucent below 6
-      if (gl < 1) {
-        const G = 205;
-        colr = [Math.round(G + (colr[0] - G) * gl), Math.round(G + (colr[1] - G) * gl),
-                Math.round(G + (colr[2] - G) * gl)];
-      }
+      gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);   // light grey below a lead of 6
     }
     r = u2SizeOf(typ ? typ[i] : null, tscale, r);          // size = typicality where the run has it
-    if (hit.length > 1 && UI2.mode === "overlay") { colr = [255, 255, 255]; r = Math.max(r, 2.5); }   // shared, in the overlay
-    const [x, y, z] = CONTACTS.xyz[i];
-    for (const o of _OCT) pts.push(x + o[0] * r, y + o[1] * r, z + o[2] * r);
-    for (const f of _OCTF) tris.push(vi + f[0], vi + f[1], vi + f[2]);
-    const al = lv !== null ? Math.round(255 * (0.35 + 0.65 * gl)) : 255;   // translucent below a lead of 6, opaque above
-    for (let j = 0; j < _OCT.length; j++) cols.push(colr[0], colr[1], colr[2], al);
-    vi += _OCT.length;
+    // the wedges: the clusters' colours - one colour by patient or by DK region - greyed by the top loading's lead
+    const grey = c => gl < 1 ? [Math.round(205 + (c[0] - 205) * gl), Math.round(205 + (c[1] - 205) * gl),
+                                Math.round(205 + (c[2] - 205) * gl)] : c;
+    let wedges;
+    if (state.elecColour === "patient") wedges = [{ c: grey(patientRGB(CONTACTS.patient[i])), s: 1 }];
+    else if (state.elecColour === "dk") wedges = [{ c: grey(dkRGB(i)), s: 1 }];
+    else {
+      const tot = hit.reduce((s, h) => s + h[1], 0);
+      wedges = hit.map(h => ({ c: grey(colourOf([h[0]]) || [255, 232, 64]), s: h[1] / tot }));
+    }
+    items.push({ i, lv: lv === null ? 0 : lv, r, wedges });
   }
-  if (!vi) return null;
+  if (!items.length) return null;
+  // PAINT ORDER (2026-12-03, Lora: "first plot lower loading then higher loading, so they are not overwritten
+  // by lower loading"): the mesh is drawn without writing depth (its opacity just under 1, below), so a later
+  // contact paints over an earlier one wherever they overlap - the weakest first, the strongest last, on top.
+  items.sort((a, b) => a.lv - b.lv);
+  const pts = [], tris = [], cols = [];
+  let vi = 0;
+  for (const it of items) {
+    const [x, y, z] = CONTACTS.xyz[it.i];
+    let sa = 0, cum = 0;                              // wedge k: the meridians up to round(its cumulative share), at least one
+    for (let k = 0; k < it.wedges.length; k++) {
+      cum += it.wedges[k].s;
+      const sb = k === it.wedges.length - 1 ? U2_SEG : Math.min(U2_SEG, Math.max(sa + 1, Math.round(cum * U2_SEG)));
+      if (sb <= sa) continue;
+      vi = u2Wedge(pts, tris, cols, vi, x, y, z, it.r, sa, sb, it.wedges[k].c);
+      sa = sb;
+    }
+  }
   try {
+    // opacity 0.999: Niivue then blends the mesh (invisibly) and does not write its depth, so the contacts
+    // paint in the order above rather than by distance. Its mesh shader takes the alpha from the mesh, never
+    // from the vertices, so none is written per vertex (the translucency of 12-03 never rendered).
     return new NVMesh(new Float32Array(pts), new Uint32Array(tris), "electrodes",
-                      new Uint8Array(cols), 1.0, true, nv.gl);
+                      new Uint8Array(cols), 0.999, true, nv.gl);
   } catch (e) { console.error("contact overlay failed:", e); return null; }
 }
 
@@ -4759,11 +4804,11 @@ function u2Note() {
       + "the left from the left, orientations fixed. Scroll zooms the view under the mouse; the contacts follow "
       + "every change in all three. Key <b>o</b>."
     : UI2.mode === "single"
-    ? "The selected clusters on the glass brain, every cluster when none is selected. A contact belongs to every cluster its loading reaches (the minimum loading, at least chance) and is drawn in the one it loads on most of those selected. Colour = how decisively it belongs there (that loading's lead); size = how typical its response is of its cluster (closest to the centroid = largest)." + (relForK() ? " The coloured % on a chip: its drawn contacts "
+    ? "The selected clusters on the glass brain, every cluster when none is selected. A contact belongs to every cluster its loading reaches (the minimum loading, at least chance); in several of the selected clusters it is a pie, one wedge per cluster, the wedge's angle that loading's share. Colour strength = how decisively it belongs (its top loading's lead); size = how typical its response is of its cluster (closest to the centroid = largest). The strongest contacts are painted last, on top." + (relForK() ? " The coloured % on a chip: its drawn contacts "
         + "that get the same component from both trial halves (green ≥ 70, amber ≥ 50)." : "")
     : UI2.mode === "overlay"
       ? "Click chips to add or drop clusters. A contact in more than one selected cluster "
-        + "is drawn <b>white and larger</b>."
+        + "is a <b>pie</b>: one wedge per cluster, its angle that loading's share."
       : (UI2.gridBy === "clusters"
           ? "Every cluster of this run at one camera angle. Click a panel to open it."
           : UI2.gridBy === "algorithms"
@@ -5117,8 +5162,9 @@ const U2_TOUR = [
         + "that cluster, another click drops it again." },
   { rect: () => ({ left: 330, top: 70, width: Math.max(200, innerWidth - 330 - 360), height: Math.max(200, innerHeight - 190) }),
     title: "The contacts",
-    text: "Colour is the cluster. How strong the colour is says how decisively the contact belongs: its top "
-        + "loading's lead over the other components. Below a lead of 6 it fades to grey and turns translucent. "
+    text: "Colour is the cluster; a contact in several clusters is a pie, one wedge per cluster, its angle that "
+        + "loading's share. How strong the colour is says how decisively the contact belongs: its top loading's "
+        + "lead over the other components. Below a lead of 6 it fades to grey. "
         + "Size says how typical its response is of its cluster: the closest to the cluster's centroid are "
         + "the largest." },
   { el: "#u2loadwrap", title: "Minimum loading", do: tourSlider,
@@ -5136,7 +5182,7 @@ const U2_TOUR = [
         + "above the minimum loading, weighted by loading, on the representation chosen under Centroid on. "
         + "The band is one SD." },
   { el: "#u2mode", title: "Views",
-    text: "One draws the selected clusters. Overlay draws several, a contact in more than one of them white. "
+    text: "One draws the selected clusters. Overlay draws several, a contact in more than one of them as a pie. "
         + "Three views (key o) shows the top and both laterals at once. Keys: arrows for cluster and feature set, "
         + "1 2 3 for the algorithm, r held turns the brain." },
 ];
@@ -5953,7 +5999,7 @@ function u2SyncColour() {
     }
     $("u2colnote").textContent = "the cluster palette, matching the figures" + (load
       ? ` \u00b7 by the top loading's lead over the other components (the same rule at every K): `
-        + `near chance (lead < 2, grey) ${near} \u00b7 shared (2 to 6, pale and faint) ${shared} \u00b7 clear (\u2265 6, full) ${clear}`
+        + `near chance (lead < 2, grey) ${near} \u00b7 shared (2 to 6, pale) ${shared} \u00b7 clear (\u2265 6, full) ${clear}`
       : " \u00b7 a hard partition: every contact is a full member");
   }
 }
@@ -5978,7 +6024,7 @@ function syncLoadRow() {
   $("minLoad").disabled = !hasLoad;
   $("loadNote").textContent = hasLoad
     ? `graded: a contact belongs to every cluster its loading reaches - this minimum, at least chance 1/K - `
-      + `so one contact can sit in several; colour by the loading's lead, size by typicality`
+      + `so one contact can sit in several - a pie of their colours; colour by the loading's lead, size by typicality`
     : "graded loading — convex-NMF runs only; this run is a hard partition";
 }
 

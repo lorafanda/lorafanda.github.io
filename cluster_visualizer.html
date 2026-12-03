@@ -1523,7 +1523,13 @@ async function selectRun(id, keepK) {
         ? fetch(base + r.sweep.loadings).then(x => x.json()).catch(() => null)
         : Promise.resolve(null),
     ]);
-    SWEEP = { ks: r.sweep.ks.map(Number), labels, stats, loadings };
+    SWEEP = { ks: r.sweep.ks.map(Number), labels, stats, loadings, typ: null };
+    if (r.sweep.typicality) {
+      try {
+        const buf = await (await fetch(base + r.sweep.typicality, { cache: "no-store" })).arrayBuffer();
+        SWEEP.typ = { rows: r.sweep.typicality_rows || [], scale: r.sweep.typicality_scale || 200, data: new Uint8Array(buf) };
+      } catch (e) { console.warn("typicality: not loaded", e); }
+    }
     // A run can publish a K outside the control's range (K=4 and K=23 both occur here).
     // Land on a cut that exists rather than on a button that is not there.
     if (keepK && SWEEP.ks.includes(prevK)) wantK = prevK;
@@ -4150,8 +4156,9 @@ const u2CSS = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // loop lives here once: the same icosphere, the same loading gate, the same size and
 // grey ramp. A contact in more than one SELECTED cluster is drawn white and larger —
 // the overlap is what the overlay exists to show.
-function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K) {
+function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ) {
   if (!CONTACTS || !lab || !want || !want.size) return null;
+  const tscale = U2_TYP_SCALE();
   const pts = [], tris = [], cols = [];
   const uni = 1 / Math.max(2, Number(K) || Number(KSEL) || 7);   // chance loading at the K drawn
   let vi = 0;
@@ -4181,6 +4188,7 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K) {
                 Math.round(G + (colr[2] - G) * gl)];
       }
     }
+    r = u2SizeOf(typ ? typ[i] : null, tscale, r);          // size = typicality where the run has it
     if (hit.length > 1) { colr = [255, 255, 255]; r = Math.max(r, 2.5); }
     const [x, y, z] = CONTACTS.xyz[i];
     for (const o of _OCT) pts.push(x + o[0] * r, y + o[1] * r, z + o[2] * r);
@@ -4205,6 +4213,21 @@ const u2SingleElectrodes = updateElectrodes;
 // cross-run panels read the same selection by position (u2Snap). The report keeps the page's own
 // one-cluster draw (UI2.report), since it walks the clusters through state.map.
 const u2Want = () => UI2.sel.size ? UI2.sel : new Set(u2Defs().map(d => d.cluster));
+// TYPICALITY (2026-12-03, part 2 of the loading rule): how far a contact's response sits from its cluster's
+// centroid, as a rank within the cluster (0 = closest, 1 = farthest; the bundle's typicality_by_k.bin, uint8
+// x 200, 255 = none). It sizes the contact - closest = largest - so size says something colour does not
+// (colour = the loading's lead; size = how typical). The published cut has its own row, the sweep's Ks theirs.
+function u2TypRow(typ, name) {
+  if (!typ || !typ.data || !typ.rows) return null;
+  const n = CONTACTS.xyz.length, ri = typ.rows.indexOf(name);
+  return ri < 0 ? null : typ.data.subarray(ri * n, (ri + 1) * n);
+}
+const typForK = () => (RUN && SWEEP) ? u2TypRow(SWEEP.typ, Number(KSEL) === Number(RUN0.k) ? "published" : String(KSEL)) : null;
+const U2_TYP_SCALE = () => (SWEEP && SWEEP.typ && SWEEP.typ.scale) || 200;
+function u2SizeOf(tv, scale, fallback) {   // the size in mm: typicality where the run has it, else the lead ramp
+  if (tv === undefined || tv === null || tv === 255) return fallback;
+  return 1.35 + 1.25 * (1 - tv / scale);
+}
 updateElectrodes = function () {
   if (UI2.on && UI2.mode === "heldout") return hoElectrodes();
   if (U2V.on) return u2vMeshes();            // the three live views: one mesh per hemisphere set
@@ -4214,7 +4237,7 @@ updateElectrodes = function () {
   const pos = new Map(defs.map((d, i) => [d.cluster, i]));
   const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
                    hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K),
-                   state.minLoad, RUN.cohort_id);
+                   state.minLoad, RUN.cohort_id, undefined, typForK());
   if (m) { elecMesh = m; nv.addMesh(m); }
   nv.drawScene();
 };
@@ -4241,32 +4264,40 @@ async function u2Data(runId, k) {
   if (RUN0 && runId === RUN0.id && Number(k) === Number(KSEL))
     return { lab: labelsForK(), load: loadingsForK(), clusters: (RUN.clusters || []).slice(),
              sizes: RUN.cluster_sizes || {}, pat: RUN.cluster_patient_counts || {},
-             cohort: RUN.cohort_id };
+             cohort: RUN.cohort_id, typ: typForK() };
   const key = runId + "|" + k;
   if (u2RD.has(key)) return u2RD.get(key);
   const r = ((M && M.runs) || []).find(x => x.id === runId);
   let out = null;
   try {
+    const typFile = async () => {                       // the run's typicality rows, once per run
+      if (!r || !r.sweep || !r.sweep.typicality) return null;
+      try {
+        const buf = await (await fetch(`${BUNDLE}${r.dir}/` + r.sweep.typicality, { cache: "no-store" })).arrayBuffer();
+        return { rows: r.sweep.typicality_rows || [], scale: r.sweep.typicality_scale || 200, data: new Uint8Array(buf) };
+      } catch (e) { return null; }
+    };
     if (r && Number(r.k) === Number(k)) {
       out = { lab: CONTACTS.runs[runId] || null,
               load: (CONTACTS.loadings || {})[runId] || null,
               clusters: figureOrder(runId, k, (r.clusters || []).slice()),
               sizes: r.cluster_sizes || {}, pat: r.cluster_patient_counts || {},
-              cohort: r.cohort_id };
+              cohort: r.cohort_id, typ: u2TypRow(await typFile(), "published") };
     } else if (r && r.sweep) {
       const base = `${BUNDLE}${r.dir}/`;
-      const [labels, stats, loadings] = await Promise.all([
+      const [labels, stats, loadings, typ] = await Promise.all([
         fetch(base + r.sweep.labels).then(x => x.json()),
         fetch(base + r.sweep.stats).then(x => x.json()),
         r.sweep.loadings ? fetch(base + r.sweep.loadings).then(x => x.json()).catch(() => null)
                          : Promise.resolve(null),
+        typFile(),
       ]);
       const st = stats[String(k)] || {};
       out = { lab: labels[String(k)] || null,
               load: (loadings || {})[String(k)] || null,
               clusters: figureOrder(runId, k, (st.clusters || []).slice()),
               sizes: st.cluster_sizes || {}, pat: st.cluster_patient_counts || {},
-              cohort: r.cohort_id };
+              cohort: r.cohort_id, typ: u2TypRow(typ, String(k)) };
     }
   } catch (e) { console.warn("compare grid: cannot read", runId, "at K =", k, e); out = null; }
   u2RD.set(key, out);
@@ -4632,7 +4663,7 @@ function u2Note() {
       + "the left from the left, orientations fixed. Scroll zooms the view under the mouse; the contacts follow "
       + "every change in all three. Key <b>o</b>."
     : UI2.mode === "single"
-    ? "The selected clusters on the glass brain, every cluster when none is selected." + (relForK() ? " The coloured % on a chip: its drawn contacts "
+    ? "The selected clusters on the glass brain, every cluster when none is selected. Colour = how decisively a contact belongs (its loading's lead); size = how typical its response is of its cluster (closest to the centroid = largest)." + (relForK() ? " The coloured % on a chip: its drawn contacts "
         + "that get the same component from both trial halves (green ≥ 70, amber ≥ 50)." : "")
     : UI2.mode === "overlay"
       ? "Click chips to add or drop clusters. A contact in more than one selected cluster "
@@ -4821,7 +4852,7 @@ async function u2Snap(p, box, w) {
   const az = nv.scene.renderAzimuth, el = nv.scene.renderElevation;
   if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
   const m = u2Mesh(D.lab, D.load, want, hit => u2Hue(posOf.has(hit[0]) ? posOf.get(hit[0]) : p.pos, p.K),
-                   state.minLoad, D.cohort, p.K);
+                   state.minLoad, D.cohort, p.K, D.typ);
   if (m) { elecMesh = m; nv.addMesh(m); }
   const im = box ? await captureRaw(az, el, w, box, true)
                  : await captureView(az, el, w, true);
@@ -4882,7 +4913,8 @@ function u2vMeshes() {
     for (const h of ["lh", "rh", "both"]) {
       HEMI_ONLY = h === "both" ? null : h;
       const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
-                       hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id);
+                       hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id,
+                       undefined, typForK());
       if (m) { m.visible = false; nv.addMesh(m); U2V.meshes[h] = m; }
     }
     HEMI_ONLY = was;

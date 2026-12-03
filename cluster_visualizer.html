@@ -702,6 +702,8 @@ async function loadCentroids(runId) {
     const meta = await (await fetch(CENTROIDS + runId + ".json", { cache: "no-store" })).json();
     const W = meta.w_file ? new Uint16Array(await (await fetch(CENTROIDS + meta.w_file)).arrayBuffer()) : null;
     CEN = { meta, W };
+    // the full loadings have landed: the graded membership can be drawn and counted now (2026-12-03)
+    if (UI2.on && RUN0 && RUN0.id === runId) { u2TallyCache.clear(); updateElectrodes(); u2Chips(); u2SyncColour(); }
     // reachable from the console, so the report's image path can be checked without
     // running a whole export: cvDebug.centroidImage(8, 3, "concat_bands15", 0.4, 640, 300)
     window.cvDebug = { centroidImage: (...a) => centroidImage(...a), cenMean: (...a) => cenMean(...a),
@@ -1550,6 +1552,11 @@ async function selectRun(id, keepK) {
         const buf = await (await fetch(base + r.sweep.typicality, { cache: "no-store" })).arrayBuffer();
         SWEEP.typ = { rows: r.sweep.typicality_rows || [], scale: r.sweep.typicality_scale || 200, data: new Uint8Array(buf) };
       } catch (e) { console.warn("typicality: not loaded", e); }
+    }
+    SWEEP.rows = null;                       // contact -> the run's row: the key to its full loadings (2026-12-03)
+    if (r.sweep.rows) {
+      try { SWEEP.rows = new Uint16Array(await (await fetch(base + r.sweep.rows, { cache: "no-store" })).arrayBuffer()); }
+      catch (e) { console.warn("rows: not loaded", e); }
     }
     // A run can publish a K outside the control's range (K=4 and K=23 both occur here).
     // Land on a cut that exists rather than on a button that is not there.
@@ -4049,17 +4056,28 @@ const u2Rows  = c => (RUN && RUN.cluster_sizes && RUN.cluster_sizes[String(c)]) 
 // composition of those dots. Counted over localised contacts, which is fewer than the
 // run's rows: the tooltips carry both.
 const u2TallyCache = new Map();
-function u2TallyOf(key, lab, load, cohortId, rel) {
-  const ck = `${key}|${state.minLoad}|${rel ? "r" : "-"}`;
+function u2TallyOf(key, lab, load, cohortId, rel, G, K) {
+  const ck = `${key}|${state.minLoad}|${rel ? "r" : "-"}|${G ? "g" : "a"}`;
   if (u2TallyCache.has(ck)) return u2TallyCache.get(ck);
   const n = {}, pat = {}, rl = {};
+  // GRADED MEMBERSHIP (2026-12-03): with the full loadings G(i, j) a contact counts in every cluster its
+  // loading reaches - the slider's minimum, at least chance 1/K - so one contact can sit in several
+  // clusters, as it does on the brain; without them, its argmax cluster(s) as before
+  const Kn = Math.max(2, Number(K) || Number(KSEL) || 7), floor = Math.max(state.minLoad, 1 / Kn);
   if (lab && CONTACTS) {
     for (const i of (CONTACTS.cohorts[cohortId] || [])) {
       const L = lab[i];
       if (!Array.isArray(L) || !L.length) continue;
-      if (load) { const lv = load[i]; if (lv == null || lv < state.minLoad) continue; }
+      let M;
+      if (G) {
+        M = [];
+        for (let j = 0; j < Kn; j++) { const g = G(i, j); if (g != null && g > 0 && g >= floor) M.push(j); }
+      } else {
+        if (load) { const lv = load[i]; if (lv == null || lv < state.minLoad) continue; }
+        M = L;
+      }
       const p = CONTACTS.patient[i];
-      for (const c of L) {
+      for (const c of M) {
         n[c] = (n[c] || 0) + 1;
         const m = pat[c] || (pat[c] = {});
         m[p] = (m[p] || 0) + 1;
@@ -4078,7 +4096,39 @@ function u2TallyOf(key, lab, load, cohortId, rel) {
 const relForK = () => (RUN0 && CONTACTS && CONTACTS.reliability && Number(KSEL) === Number(RUN0.k))
   ? (CONTACTS.reliability[RUN0.id] || null) : null;
 const u2Now   = () => u2TallyOf(`${RUN0 ? RUN0.id : "?"}|${KSEL}`, labelsForK(), loadingsForK(),
-                                RUN ? RUN.cohort_id : "", relForK());
+                                RUN ? RUN.cohort_id : "", relForK(), u2Gfull(), Number(KSEL));
+// THE FULL LOADINGS of the run on screen at K: (contact i, cluster j) -> loading, from the centroid
+// bundle's w.bin (the run's rows) through rows.bin (contact -> row); null for a hard partition, or
+// until the centroid bundle has landed (loadCentroids redraws when it does)
+function u2Gfull() {
+  if (!CEN || !CEN.W || !SWEEP || !SWEEP.rows || !RUN0) return null;
+  const k = Number(KSEL), off = CEN.meta.w_offsets[String(k)];
+  if (off === undefined) return null;
+  const W = CEN.W, sc = CEN.meta.w_scale, rows = SWEEP.rows;
+  return (i, j) => { const r = rows[i]; return r === 65535 ? null : W[off + r * k + j] * sc; };
+}
+// the same for another run (the grid's panels): its centroid json + w.bin and its rows.bin, once per run
+const u2CenCache = new Map();
+async function u2Gof(r, k) {
+  if (!r || !r.sweep || !r.sweep.rows) return null;
+  if (!u2CenCache.has(r.id)) {
+    u2CenCache.set(r.id, (async () => {
+      try {
+        const meta = await (await fetch(CENTROIDS + r.id + ".json", { cache: "no-store" })).json();
+        if (!meta.w_file) return null;
+        const W = new Uint16Array(await (await fetch(CENTROIDS + meta.w_file)).arrayBuffer());
+        const rows = new Uint16Array(await (await fetch(`${BUNDLE}${r.dir}/` + r.sweep.rows, { cache: "no-store" })).arrayBuffer());
+        return { meta, W, rows };
+      } catch (e) { return null; }
+    })());
+  }
+  const c = await u2CenCache.get(r.id);
+  if (!c) return null;
+  const kk = Number(k), off = c.meta.w_offsets[String(kk)];
+  if (off === undefined) return null;
+  const sc = c.meta.w_scale;
+  return (i, j) => { const row = c.rows[i]; return row === 65535 ? null : c.W[off + row * kk + j] * sc; };
+}
 const u2RelPct = c => { const T = u2Now(); if (!T.rel || !T.n[c]) return null;
   return Math.round(100 * (T.rel[c] || 0) / T.n[c]); };
 const u2RelCol = p => p >= 70 ? "#7fd38a" : p >= 50 ? "#f0c060" : "#f08080";
@@ -4177,9 +4227,10 @@ const u2CSS = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // loop lives here once: the same icosphere, the same loading gate, the same size and
 // grey ramp. A contact in more than one SELECTED cluster is drawn white and larger —
 // the overlap is what the overlay exists to show.
-function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ) {
+function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ, G) {
   if (!CONTACTS || !lab || !want || !want.size) return null;
   const tscale = U2_TYP_SCALE();
+  const Kn = Math.max(2, Number(K) || Number(KSEL) || 7), floor = Math.max(minLoad, 1 / Kn);
   const pts = [], tris = [], cols = [];
   const uni = 1 / Math.max(2, Number(K) || Number(KSEL) || 7);   // chance loading at the K drawn
   let vi = 0;
@@ -4187,17 +4238,32 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ) {
     const L = lab[i];
     if (!Array.isArray(L) || !L.length) continue;
     if (HEMI_ONLY && CONTACTS.hemi[i] !== HEMI_ONLY) continue;
-    const hit = L.filter(c => want.has(c));
-    if (!hit.length) continue;
+    // MEMBERSHIP (2026-12-03, Lora: "the same electrode should appear in multiple clusters"): with
+    // the full loadings a contact belongs to every drawn cluster its loading reaches - the slider's
+    // minimum, at least chance 1/K - and is drawn once, in the colour of the one it loads on most
+    // (white in the overlay where it is in several); without them it is its argmax cluster.
+    let hit, lv = null;
+    if (G) {
+      hit = [];
+      let best = -1, bj = null;
+      for (const j of want) {
+        const g = G(i, j);
+        if (g != null && g > 0 && g >= floor) { hit.push(j); if (g > best) { best = g; bj = j; } }
+      }
+      if (!hit.length) continue;
+      hit.sort((a, b) => (a === bj ? -1 : b === bj ? 1 : 0));
+      lv = best;
+    } else {
+      hit = L.filter(c => want.has(c));
+      if (!hit.length) continue;
+      if (load) { lv = load[i]; if (lv === null || lv === undefined || lv < minLoad) continue; }
+    }
     let colr = colourOf(hit) || [255, 232, 64];
     // the contact colour switch applies here too (2026-12-02): by patient, by DK region
     if (state.elecColour === "patient") colr = patientRGB(CONTACTS.patient[i]);
     else if (state.elecColour === "dk") colr = dkRGB(i);
     let w = 1, r = 1.73, gl = 1;
-    if (load) {
-      const lv = load[i];
-      if (lv === null || lv === undefined) continue;
-      if (lv < minLoad) continue;
+    if (lv !== null) {
       // the lead over the rest (2026-12-03, the rule of updateElectrodes): 1 at chance, grey below 6, full size at 34
       const Kd = Math.round(1 / uni), lead = lv >= 1 ? 1e9 : lv * (Kd - 1) / (1 - lv);
       w = Math.max(0, Math.min(1, (lead - 1) / (34 - 1)));
@@ -4210,11 +4276,11 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ) {
       }
     }
     r = u2SizeOf(typ ? typ[i] : null, tscale, r);          // size = typicality where the run has it
-    if (hit.length > 1) { colr = [255, 255, 255]; r = Math.max(r, 2.5); }
+    if (hit.length > 1 && UI2.mode === "overlay") { colr = [255, 255, 255]; r = Math.max(r, 2.5); }   // shared, in the overlay
     const [x, y, z] = CONTACTS.xyz[i];
     for (const o of _OCT) pts.push(x + o[0] * r, y + o[1] * r, z + o[2] * r);
     for (const f of _OCTF) tris.push(vi + f[0], vi + f[1], vi + f[2]);
-    const al = load ? Math.round(255 * (0.35 + 0.65 * gl)) : 255;   // translucent below a lead of 6, opaque above
+    const al = lv !== null ? Math.round(255 * (0.35 + 0.65 * gl)) : 255;   // translucent below a lead of 6, opaque above
     for (let j = 0; j < _OCT.length; j++) cols.push(colr[0], colr[1], colr[2], al);
     vi += _OCT.length;
   }
@@ -4258,7 +4324,7 @@ updateElectrodes = function () {
   const pos = new Map(defs.map((d, i) => [d.cluster, i]));
   const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
                    hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K),
-                   state.minLoad, RUN.cohort_id, undefined, typForK());
+                   state.minLoad, RUN.cohort_id, undefined, typForK(), u2Gfull());
   if (m) { elecMesh = m; nv.addMesh(m); }
   nv.drawScene();
 };
@@ -4285,7 +4351,7 @@ async function u2Data(runId, k) {
   if (RUN0 && runId === RUN0.id && Number(k) === Number(KSEL))
     return { lab: labelsForK(), load: loadingsForK(), clusters: (RUN.clusters || []).slice(),
              sizes: RUN.cluster_sizes || {}, pat: RUN.cluster_patient_counts || {},
-             cohort: RUN.cohort_id, typ: typForK() };
+             cohort: RUN.cohort_id, typ: typForK(), G: u2Gfull() };
   const key = runId + "|" + k;
   if (u2RD.has(key)) return u2RD.get(key);
   const r = ((M && M.runs) || []).find(x => x.id === runId);
@@ -4303,7 +4369,7 @@ async function u2Data(runId, k) {
               load: (CONTACTS.loadings || {})[runId] || null,
               clusters: figureOrder(runId, k, (r.clusters || []).slice()),
               sizes: r.cluster_sizes || {}, pat: r.cluster_patient_counts || {},
-              cohort: r.cohort_id, typ: u2TypRow(await typFile(), "published") };
+              cohort: r.cohort_id, typ: u2TypRow(await typFile(), "published"), G: await u2Gof(r, k) };
     } else if (r && r.sweep) {
       const base = `${BUNDLE}${r.dir}/`;
       const [labels, stats, loadings, typ] = await Promise.all([
@@ -4318,7 +4384,7 @@ async function u2Data(runId, k) {
               load: (loadings || {})[String(k)] || null,
               clusters: figureOrder(runId, k, (st.clusters || []).slice()),
               sizes: st.cluster_sizes || {}, pat: st.cluster_patient_counts || {},
-              cohort: r.cohort_id, typ: u2TypRow(typ, String(k)) };
+              cohort: r.cohort_id, typ: u2TypRow(typ, String(k)), G: await u2Gof(r, k) };
     }
   } catch (e) { console.warn("compare grid: cannot read", runId, "at K =", k, e); out = null; }
   u2RD.set(key, out);
@@ -4684,7 +4750,7 @@ function u2Note() {
       + "the left from the left, orientations fixed. Scroll zooms the view under the mouse; the contacts follow "
       + "every change in all three. Key <b>o</b>."
     : UI2.mode === "single"
-    ? "The selected clusters on the glass brain, every cluster when none is selected. Colour = how decisively a contact belongs (its loading's lead); size = how typical its response is of its cluster (closest to the centroid = largest)." + (relForK() ? " The coloured % on a chip: its drawn contacts "
+    ? "The selected clusters on the glass brain, every cluster when none is selected. A contact belongs to every cluster its loading reaches (the minimum loading, at least chance) and is drawn in the one it loads on most of those selected. Colour = how decisively it belongs there (that loading's lead); size = how typical its response is of its cluster (closest to the centroid = largest)." + (relForK() ? " The coloured % on a chip: its drawn contacts "
         + "that get the same component from both trial halves (green ≥ 70, amber ≥ 50)." : "")
     : UI2.mode === "overlay"
       ? "Click chips to add or drop clusters. A contact in more than one selected cluster "
@@ -4873,14 +4939,14 @@ async function u2Snap(p, box, w) {
   const az = nv.scene.renderAzimuth, el = nv.scene.renderElevation;
   if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
   const m = u2Mesh(D.lab, D.load, want, hit => u2Hue(posOf.has(hit[0]) ? posOf.get(hit[0]) : p.pos, p.K),
-                   state.minLoad, D.cohort, p.K, D.typ);
+                   state.minLoad, D.cohort, p.K, D.typ, D.G);
   if (m) { elecMesh = m; nv.addMesh(m); }
   const im = box ? await captureRaw(az, el, w, box, true)
                  : await captureView(az, el, w, true);
   if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} }
   elecMesh = null;
   // counted the same way as the chips: the contacts this panel actually drew
-  const T = u2TallyOf(`${p.runId}|${p.k}`, D.lab, D.load, D.cohort);
+  const T = u2TallyOf(`${p.runId}|${p.k}`, D.lab, D.load, D.cohort, null, D.G, p.k);
   const one = want.size === 1;
   return { im, cid, n: [...want].reduce((s, c) => s + (T.n[c] || 0), 0), many: one ? 0 : want.size,
            rows: one ? (D.sizes || {})[String(cid)] : undefined, dom: one ? u2Dom(T.pat[cid]) : null };
@@ -4935,7 +5001,7 @@ function u2vMeshes() {
       HEMI_ONLY = h === "both" ? null : h;
       const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
                        hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id,
-                       undefined, typForK());
+                       undefined, typForK(), u2Gfull());
       if (m) { m.visible = false; nv.addMesh(m); U2V.meshes[h] = m; }
     }
     HEMI_ONLY = was;
@@ -5037,8 +5103,9 @@ const U2_TOUR = [
         + "page follows the K shown." },
   { el: "#u2chips", title: "The clusters", do: tourChips,
     text: "One chip per cluster, in figure order (#1 is the first block of FIG 1). The number is the contacts "
-        + "drawn at the minimum loading; a red star means one patient holds more than half of them. Nothing "
-        + "selected draws every cluster; a click narrows to that cluster, another click drops it again." },
+        + "whose loading on that cluster reaches the minimum (a contact can count in several); a red star means "
+        + "one patient holds more than half of them. Nothing selected draws every cluster; a click narrows to "
+        + "that cluster, another click drops it again." },
   { rect: () => ({ left: 330, top: 70, width: Math.max(200, innerWidth - 330 - 360), height: Math.max(200, innerHeight - 190) }),
     title: "The contacts",
     text: "Colour is the cluster. How strong the colour is says how decisively the contact belongs: its top "
@@ -5047,8 +5114,9 @@ const U2_TOUR = [
         + "the largest." },
   { el: "#u2loadwrap", title: "Minimum loading", do: tourSlider,
     text: "A loading is the share of a contact's response on its component; the shares sum to 1 over the K "
-        + "components, so the green mark, 1/K, is chance. The slider hides contacts below the minimum; the chip "
-        + "counts and the grey K in the matrix follow it. Hard partitions (k-means, Ward) have no loadings." },
+        + "components, so the green mark, 1/K, is chance. A contact belongs to every cluster its loading reaches: "
+        + "the slider's minimum, at least chance. The chip counts and the grey K in the matrix follow it. Hard "
+        + "partitions (k-means, Ward) have no loadings: one cluster per contact." },
   { el: "#u2colour", title: "Contact colour", do: tourColour,
     text: "By patient gives every patient a hue, to see when a cluster is one patient's strip. By DK region "
         + "colours each contact by its Desikan-Killiany region, the largest-weight cortical label of its "
@@ -5900,7 +5968,8 @@ function syncLoadRow() {
   $("loadRow").style.opacity = hasLoad ? "1" : ".35";
   $("minLoad").disabled = !hasLoad;
   $("loadNote").textContent = hasLoad
-    ? `graded: ${RUN.k} components, contacts sized and faded by their top weight`
+    ? `graded: a contact belongs to every cluster its loading reaches - this minimum, at least chance 1/K - `
+      + `so one contact can sit in several; colour by the loading's lead, size by typicality`
     : "graded loading — convex-NMF runs only; this run is a hard partition";
 }
 

@@ -24,6 +24,7 @@
   .lab { position:fixed; transform:translate(-100%, -50%); background:rgba(31,33,38,.92); color:#e8e8ea; border-radius:8px;
     padding:5px 9px; font-size:12px; white-space:nowrap; cursor:pointer; z-index:4; box-shadow:0 3px 12px rgba(0,0,0,.3);
     border-right:6px solid #888; transition:opacity .15s; }
+  .lab canvas { display:block; margin-top:5px; background:#fff; border-radius:4px; }
   .lab b { font-size:12.5px; }
   .lab span { color:#b8bcc2; }
   .lab i { color:#f08080; font-style:normal; }
@@ -60,11 +61,17 @@
   </div>
   <label>Contact colour</label>
   <div class="segs" id="colour"><button data-v="cluster" class="on">cluster</button><button data-v="patient">patient</button></div>
+  <label>View</label>
+  <div class="segs" id="views">
+    <button data-az="25" data-el="35" class="on">oblique</button><button data-az="0" data-el="0">left</button>
+    <button data-az="180" data-el="0">right</button><button data-az="270" data-el="88">top</button>
+    <button data-az="90" data-el="0">front</button><button data-az="270" data-el="0">back</button>
+  </div>
   <div id="note">—</div>
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>view</b> buttons set the orientation</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -73,8 +80,8 @@ import * as THREE from "three";
 // ─────────────────────────────────────────────────────────────────────────────
 // EXPLODED CLUSTERS (Lora, 2026-12-07: "scrolling should separate the brain with all electrodes into its
 // clusters"). One brain at rest - every contact, once per cluster it belongs to, the copies coincident. The
-// wheel pulls it apart along the vertical axis into K layers in figure order, each a faint ghost of the
-// glass brain carrying one cluster's contacts. A contact in several clusters has a copy in each, joined by
+// wheel pulls it apart onto an oval round the brain, K layers in figure order, each a faint ghost of the
+// glass brain carrying one cluster's contacts, its label carrying the cluster's centroid. A contact in several clusters has a copy in each, joined by
 // a line when hovered: the sharing is what the explosion shows. Data: the v19 bundle the cluster visualizer
 // reads (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure
 // order of cluster_visualizer_v19_order.json, and the ghost surfaces of make_ghost_meshes.py.
@@ -87,7 +94,8 @@ const ORDER_JSON = "cluster_visualizer_v19_order.json";
 const DEFAULT_RUN = "cnmf__concat_bands15__20261126_152829", DEFAULT_K = 7;   // the paper's main cell
 const GREY = 230;          // what a weak contact fades to (the cluster visualizer's grey)
 const LEAD_GREY = 6;       // below this lead of the loading over the rest, a contact fades to grey and turns faint
-const SPACING = 110;       // mm between layers at full separation - a brain is about this tall
+const RING = () => 34 * Math.max(5, LAYERS.length);   // the oval's radius at full separation: room for K brains
+const VLIM = { dB: 3, ternary: 1 };                     // the centroid's colour limit by unit (the visualizer's)
 const TOUCH_T = 0.12;      // the labels appear once the layers are this far apart
 
 const $ = id => document.getElementById(id);
@@ -130,10 +138,14 @@ camera.up.set(0, 0, 1);                                    // z is up: superior
 scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewer, as the glass brain is lit
 scene.add(headlight);
-const CAM = { az: 25, el: 22, dist: 430, target: new THREE.Vector3(0, -15, 15) };
+const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15) };
 function placeCamera() {
   const a = CAM.az * Math.PI / 180, e = CAM.el * Math.PI / 180;
-  const dist = CAM.dist * (1 + 3 * S.t);                   // the camera backs off as the stack grows
+  // the camera backs off as the oval grows: far enough for the oval plus a brain to fit the window's
+  // width and height (the aspect capped, so a wide window does not shrink the brains for nothing)
+  const R = RING() * S.t, tanH = Math.tan(camera.fov / 2 * Math.PI / 180);
+  const need = Math.max((2.3 * R + 230) / (2 * tanH * Math.min(camera.aspect * (CAM.frac || 1), 1.7)), (1.7 * R + 230) / (2 * tanH));
+  const dist = CAM.dist * Math.max(1, need / 430);
   camera.position.set(CAM.target.x - dist * Math.cos(e) * Math.cos(a),
                       CAM.target.y + dist * Math.cos(e) * Math.sin(a),
                       CAM.target.z + dist * Math.sin(e));
@@ -144,6 +156,7 @@ function resize() {
   const w = innerWidth, h = innerHeight, pad = w > 520 ? 300 : 0;   // room for the panel on the left
   renderer.setSize(w, h);
   camera.aspect = (w + pad) / h;
+  CAM.frac = w / (w + pad);                                  // the share of the frame the window shows
   camera.setViewOffset(w + pad, h, 0, 0, w, h);
   camera.updateProjectionMatrix();
 }
@@ -283,7 +296,7 @@ function build() {
     const lab = document.createElement("div");
     lab.className = "lab"; lab.style.borderRightColor = cssOf(hue); lab.style.opacity = "0";
     lab.innerHTML = `<b>#${p + 1}</b> <span>cluster ${esc(D.order[p])} · ${hits.length} contacts` +
-      (top ? ` · ${esc(top[0])} ${share}%${share > 50 ? " <i>★</i>" : ""}` : "") + "</span>";
+      (top ? ` · ${esc(top[0])} ${share}%${share > 50 ? " <i>★</i>" : ""}` : "") + "</span><canvas width=\"190\" height=\"56\"></canvas>";
     lab.title = "click: this layer alone (esc: all)";
     lab.onclick = () => { S.iso = S.iso === p ? null : p; applyIso(); };
     $("labels").appendChild(lab);
@@ -301,12 +314,87 @@ function build() {
   applyIso();
   note();
   placeLayers();
+  drawCentroids();
 }
-const layerZ = p => ((LAYERS.length - 1) / 2 - p) * SPACING * S.t;   // the stack grows from its middle, #1 on top
+
+// ── the centroids (2026-12-07, Lora: "once expanded include the centroid") ───
+// each layer's label carries the cluster's centroid: the loading-weighted mean of the run's own feature set
+// over the rows whose loading reaches the minimum (members, for a hard partition), as the visualizer draws
+// it - a heatmap of bands x time per condition on RdBu at +/-3 dB, lines for one or two bands
+async function loadCentroidData(runId) {
+  return once(runId + "|cx", async () => {
+    const meta = await once(runId + "|cen", () => fetchJSON(CENTROIDS + runId + ".json")).catch(() => null);
+    if (!meta || !meta.x_file) return null;
+    const X = new Int16Array(await fetchBin(CENTROIDS + meta.x_file + (meta.x_sha ? "?v=" + meta.x_sha : "")));
+    const W = meta.w_file ? await once(runId + "|w", async () => new Uint16Array(await fetchBin(CENTROIDS + meta.w_file))) : null;
+    const index = await once("cenindex", () => fetchJSON(CENTROIDS + "index.json")).catch(() => null);
+    const unit = (index && index.feature_sets && index.feature_sets[meta.feature_set] || {}).unit || "dB";
+    return { meta, X, W, unit };
+  });
+}
+const RDBU = [[103,0,31],[178,24,43],[214,96,77],[244,165,130],[253,219,199],[247,247,247],[209,229,240],[146,197,222],[67,147,195],[33,102,172],[5,48,97]];
+function rdbu_r(t) {
+  t = Math.max(0, Math.min(1, 1 - t));
+  const x = t * (RDBU.length - 1), i = Math.min(RDBU.length - 2, Math.floor(x)), f = x - i, a = RDBU[i], b = RDBU[i + 1];
+  return [a[0] + (b[0] - a[0]) * f, a[1] + (b[1] - a[1]) * f, a[2] + (b[2] - a[2]) * f];
+}
+async function drawCentroids() {
+  const runId = D.run.id, K = D.K, layers = LAYERS, cd = await loadCentroidData(runId);
+  if (D.run.id !== runId || LAYERS !== layers) return;          // the run changed meanwhile
+  for (const L of layers) {
+    const cv = L.lab.querySelector("canvas"), ctx = cv.getContext("2d");
+    if (!cd) { cv.height = 14; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = "#777"; ctx.font = "10px sans-serif"; ctx.fillText("no centroid for this feature set", 4, 10); continue; }
+    const m = cd.meta, n = m.n, nc = m.ncond, nb = m.nband, nt = m.nt, F = nc * nb * nt, j = D.order[L.p];
+    const lab = m.labels && m.labels[String(K)], off = cd.W && m.w_offsets ? m.w_offsets[String(K)] : undefined;
+    const floor = Math.max(S.minLoad, 1 / K), w = new Float32Array(n);
+    let sw = 0;
+    for (let i = 0; i < n; i++) {
+      let wi = 0;
+      if (cd.W && off !== undefined) { const g = cd.W[off + i * K + j] * m.w_scale; if (g > 0 && g >= floor) wi = g; }
+      else if (lab && lab[i] === j) wi = 1;
+      w[i] = wi; sw += wi;
+    }
+    const mean = new Float32Array(F);
+    if (sw > 0) {
+      for (let i = 0; i < n; i++) { const wi = w[i]; if (!wi) continue; const b = i * F; for (let f = 0; f < F; f++) mean[f] += wi * cd.X[b + f]; }
+      for (let f = 0; f < F; f++) mean[f] = mean[f] * m.x_scale / sw;
+    }
+    const Wd = cv.width, Hd = cv.height, vlim = VLIM[cd.unit] || 3;
+    ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, Wd, Hd);
+    if (nb > 2) {                                                   // bands x time per condition
+      const img = ctx.createImageData(nc * nt, nb);
+      for (let b = 0; b < nb; b++) for (let c = 0; c < nc; c++) for (let t = 0; t < nt; t++) {
+        const f = (c * nb + b) * nt + t, rgb = rdbu_r((mean[f] + vlim) / (2 * vlim)), o = ((nb - 1 - b) * nc * nt + c * nt + t) * 4;
+        img.data[o] = rgb[0]; img.data[o + 1] = rgb[1]; img.data[o + 2] = rgb[2]; img.data[o + 3] = 255;
+      }
+      const offc = document.createElement("canvas"); offc.width = nc * nt; offc.height = nb;
+      offc.getContext("2d").putImageData(img, 0, 0);
+      ctx.imageSmoothingEnabled = false; ctx.drawImage(offc, 0, 0, Wd, Hd - 12);
+    } else {                                                        // one line per band, the top band in the cluster's colour
+      const lo = -4, hi = 4, h = Hd - 12, sy = v => h * (1 - (v - lo) / (hi - lo));
+      ctx.strokeStyle = "#c9ced4"; ctx.beginPath(); ctx.moveTo(0, sy(0) + 0.5); ctx.lineTo(Wd, sy(0) + 0.5); ctx.stroke();
+      for (let c = 0; c < nc; c++) for (let b = 0; b < nb; b++) {
+        ctx.strokeStyle = b === nb - 1 ? cssOf(L.hue) : "#8d969e"; ctx.lineWidth = 1.2; ctx.beginPath();
+        for (let t = 0; t < nt; t++) { const x = Wd * (c + t / (nt - 1)) / nc, y = sy(mean[(c * nb + b) * nt + t]); if (t) ctx.lineTo(x, y); else ctx.moveTo(x, y); }
+        ctx.stroke();
+      }
+    }
+    ctx.strokeStyle = "#1b232c"; ctx.lineWidth = 1;                  // the condition separators and names
+    for (let c = 1; c < nc; c++) { const x = Math.round(Wd * c / nc) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, Hd - 12); ctx.stroke(); }
+    ctx.fillStyle = "#68727d"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
+    (m.conds || []).forEach((name, c) => ctx.fillText(name, Wd * (c + 0.5) / nc, Hd - 2));
+    cv.title = sw > 0 ? `centroid: loading-weighted mean over the rows with loading ≥ ${floor.toFixed(2)}, ${cd.unit}, ±${vlim}` : "no row passes the minimum";
+  }
+}
+// the layers on an oval round the brain, #1 in front then round, growing with the separation
+function layerPos(p) {
+  const K = LAYERS.length, a = Math.PI / 2 - 2 * Math.PI * p / K, R = RING() * S.t;
+  return [1.15 * R * Math.cos(a), 0.85 * R * Math.sin(a), 0];
+}
 function placeLayers() {
   if (!LINKS) return;
   for (const L of LAYERS) {
-    L.group.position.z = layerZ(L.p);
+    L.group.position.set(...layerPos(L.p));
     const iso = S.iso === null || S.iso === L.p;
     L.ghostMat.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
   }
@@ -316,9 +404,9 @@ function placeLayers() {
   if (S.links !== "none") {
     for (const [a, b] of segs) {
       if (S.links === "hover" && a.i !== S.hover) continue;
-      const [x, y, z] = CONTACTS.xyz[a.i];
-      pos[n++] = x; pos[n++] = y; pos[n++] = z + layerZ(a.p);
-      pos[n++] = x; pos[n++] = y; pos[n++] = z + layerZ(b.p);
+      const [x, y, z] = CONTACTS.xyz[a.i], A = layerPos(a.p), B = layerPos(b.p);
+      pos[n++] = x + A[0]; pos[n++] = y + A[1]; pos[n++] = z + A[2];
+      pos[n++] = x + B[0]; pos[n++] = y + B[1]; pos[n++] = z + B[2];
     }
   }
   LINKS.geometry.setDrawRange(0, n / 3);
@@ -331,7 +419,8 @@ function placeLayers() {
     if (hit) {
       const [x, y, z] = CONTACTS.xyz[hit.i];
       const lead = hit.g === null ? null : leadOf(hit.g, D.K);
-      h.position.set(x, y, z + layerZ(hit.p));
+      const P = layerPos(hit.p);
+      h.position.set(x + P[0], y + P[1], z + P[2]);
       h.scale.setScalar(radiusOf(D.typ ? D.typ[hit.i] : null, lead) * 1.7);
     }
   });
@@ -360,11 +449,17 @@ const v3 = new THREE.Vector3();
 function frame() {
   placeCamera();
   const w = innerWidth, h = innerHeight, show = Math.max(0, Math.min(1, (S.t - TOUCH_T) / 0.2));
-  const left = Math.cos(CAM.az * Math.PI / 180) >= 0;       // the labels sit on the side facing the camera
+  // the labels sit outside the oval, each beside its own brain on the side away from the centre, so they
+  // cover no other brain; before the layers part, on the side facing the camera
+  const facing = Math.cos(CAM.az * Math.PI / 180) >= 0 ? -1 : 1;
+  const cx = (v3.copy(CAM.target).project(camera).x + 1) / 2 * w;
   for (const L of LAYERS) {
-    v3.set(left ? -76 : 76, -15, 10 + layerZ(L.p)).project(camera);   // beside the brain, at the layer's height
-    L.lab.style.left = `${(v3.x + 1) / 2 * w}px`; L.lab.style.top = `${(1 - v3.y) / 2 * h}px`;
-    L.lab.style.transform = left ? "translate(-100%, -50%)" : "translate(0, -50%)";
+    const P = layerPos(L.p), r = Math.hypot(P[0], P[1]);
+    const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;
+    v3.set(P[0] + 95 * ox, P[1] - 15 + 95 * oy, P[2] + 10).project(camera);
+    const x = (v3.x + 1) / 2 * w;
+    L.lab.style.left = `${x}px`; L.lab.style.top = `${(1 - v3.y) / 2 * h}px`;
+    L.lab.style.transform = x < cx ? "translate(-100%, -50%)" : "translate(0, -50%)";
     L.lab.style.opacity = show * (S.iso === null || S.iso === L.p ? 1 : 0.4);
     L.lab.style.pointerEvents = show > 0.5 ? "auto" : "none";
   }
@@ -429,8 +524,12 @@ function panel() {
   sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(r.track_label || r.id)}</option>`).join("");
   sel.value = S.runId;
   sel.onchange = () => { S.runId = sel.value; const r = runOf(S.runId); if (!(r.sweep && r.sweep.ks || [r.k]).includes(S.K)) S.K = r.k; S.iso = null; go(); };
-  $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };
+  $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };   // build draws the centroids too
   $("t").oninput = e => setT(Number(e.target.value));
+  $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
+    CAM.az = Number(b.dataset.az); CAM.el = Number(b.dataset.el);
+    $("views").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+  });
   for (const [id, key] of [["links", "links"], ["colour", "colour"]])
     $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
       S[key] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));

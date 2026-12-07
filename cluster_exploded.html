@@ -26,6 +26,9 @@
   #reglegend { display:none; margin-top:6px; font-size:11px; color:#cfd2d6; line-height:1.5; }
   #reglegend.on { display:block; }
   #reglegend .sw { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
+  #reglegend div[data-k] { cursor:pointer; }
+  #reglegend div.off { opacity:.4; }
+  #reglegend b { color:#9aa0a6; font-weight:600; margin-right:4px; }
   /* the layer labels: light grey like the glass brain, at the window's border, a leader line to their brain */
   .lab { position:fixed; width:220px; box-sizing:border-box; transform:translate(-50%, -50%); background:#ececec; color:#222;
     border-radius:8px; padding:6px 9px 7px; font-size:12px; cursor:pointer; z-index:4; box-shadow:0 2px 8px rgba(0,0,0,.18);
@@ -91,7 +94,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions (<b>F1</b>–<b>F12</b> one at a time) · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -132,6 +135,7 @@ const FALLBACK_REP = "concat_bands15";                  // the centroid of a set
 const LW = 220;                                         // a label's width (css)
 const PAIR_GAP = 185;                                   // mm between the two brains of a pair (both sides, key b)
 const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
+const REGION_ALPHA = 0.28, REGION_FADE = 1.6;           // its opacity where it faces the viewer, and how fast it fades to its rim
 const REGIONS_JSON = "language_regions_fsaverage.json";
 
 const $ = id => document.getElementById(id);
@@ -157,7 +161,7 @@ function mixGrey(col, gl) {                // the colour, pulled towards GREY as
 
 // ── state ────────────────────────────────────────────────────────────────────
 const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, t: 0, links: "hover", colour: "cluster",
-            view: "oblique", pair: false, regions: false, iso: null, hover: null, play: null };
+            view: "oblique", pair: false, regions: false, regionOn: [], iso: null, hover: null, play: null };
 let C = null;                                              // the cohort's paths (COHORTS[S.cohort])
 let M = null, CONTACTS = null, ORDER = null, GHOST = {};   // manifest, contacts, figure order, ghost geometries
 let REGIONS = null;                                        // language_regions_fsaverage.json, fetched when first shown
@@ -330,11 +334,27 @@ const worldOf = (xyz, p) => worldOfK(xyz, p, LAYERS.length, S.t);
 // language_regions_fsaverage.json: per region and hemisphere the centre, the three principal axes and the
 // SD along each, over the region's pial vertices; drawn as an ellipsoid of REGION_SD SDs, one colour per region
 const regionColour = k => new THREE.Color().setHSL((k * 0.618034) % 1, 0.72, 0.46, THREE.SRGBColorSpace);
+// the ellipsoid fades from its centre to its rim (Lora, 2026-12-07: "more transparent as r grows from the
+// centre"): the alpha is scaled by how squarely the surface faces the viewer - 1 at the centre of the blob on
+// screen, 0 at its silhouette - which is what a cloud densest at its centre looks like from any side
+function regionMaterial() {
+  const mat = new THREE.MeshPhongMaterial({ transparent: true, opacity: REGION_ALPHA, depthWrite: false, side: THREE.DoubleSide, shininess: 4 });
+  mat.onBeforeCompile = sh => {
+    sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>",
+      `float facing = abs(dot(normalize(normal), normalize(vViewPosition)));
+       gl_FragColor = vec4(outgoingLight, diffuseColor.a * pow(facing, ${REGION_FADE.toFixed(1)}));`);
+  };
+  return mat;
+}
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+function regionMatrices(im) {                // the ellipsoids' matrices, a switched-off region scaled away
+  im.userData.mats.forEach((m, n) => im.setMatrixAt(n, S.regionOn[im.userData.region[n]] === false ? ZERO : m));
+  im.instanceMatrix.needsUpdate = true;
+}
 function regionMesh() {
-  const ids = Object.keys(REGIONS.regions), names = [];
-  const mat = new THREE.MeshPhongMaterial({ transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, shininess: 8 });
-  const im = new THREE.InstancedMesh(SPHERE, mat, ids.length * 2);
-  const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), sc = new THREE.Matrix4(), tr = new THREE.Matrix4();
+  const ids = Object.keys(REGIONS.regions), names = [], mats = [], region = [];
+  const im = new THREE.InstancedMesh(SPHERE, regionMaterial(), ids.length * 2);
+  const basis = new THREE.Matrix4(), sc = new THREE.Matrix4(), tr = new THREE.Matrix4();
   let n = 0;
   ids.forEach((id, k) => {
     const r = REGIONS.regions[id];
@@ -342,13 +362,22 @@ function regionMesh() {
       const H = r[h]; if (!H) continue;
       const [a0, a1, a2] = H.axes_mm.map(v => new THREE.Vector3(...v).normalize());
       basis.makeBasis(a0, a1, a2); sc.makeScale(...H.sd_mm.map(s => s * REGION_SD)); tr.makeTranslation(...H.centre_mm);
-      m.copy(tr).multiply(basis).multiply(sc);
-      im.setMatrixAt(n, m); im.setColorAt(n, regionColour(k)); names.push(`${r.name} · ${h}`); n++;
+      mats.push(new THREE.Matrix4().copy(tr).multiply(basis).multiply(sc)); region.push(k);
+      im.setColorAt(n, regionColour(k)); names.push(`${k + 1} · ${r.name} · ${h}`); n++;
     }
   });
-  im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
-  im.renderOrder = 2; im.userData.names = names;
+  im.count = n; im.instanceColor.needsUpdate = true;
+  im.renderOrder = 2; Object.assign(im.userData, { names, mats, region });
+  regionMatrices(im);
   return im;
+}
+// one region on or off on every brain: F1 to F12 for the first twelve, a click on its legend row for any
+function toggleRegion(k) {
+  if (!REGIONS || k < 0 || k >= S.regionOn.length) return;
+  S.regionOn[k] = !S.regionOn[k];
+  for (const L of LAYERS) for (const im of [L.rmesh, L.rmesh2]) if (im) regionMatrices(im);
+  const row = document.querySelector(`#reglegend div[data-k="${k}"]`);
+  if (row) row.classList.toggle("off", !S.regionOn[k]);
 }
 function applyRegions() {                    // add or drop the ellipsoids on every brain; the legend follows
   for (const L of LAYERS) for (const side of ["", "2"]) {
@@ -359,14 +388,19 @@ function applyRegions() {                    // add or drop the ellipsoids on ev
   $("regionsBtn").classList.toggle("on", S.regions);
   const lg = $("reglegend");
   lg.classList.toggle("on", S.regions && !!REGIONS);
-  if (S.regions && REGIONS) lg.innerHTML = Object.entries(REGIONS.regions).map(([id, r], k) =>
-    `<div><span class="sw" style="background:${cssOf(regionColour(k))}"></span>${esc(r.name)}</div>`).join("") +
-    `<div class="small">ellipsoids of ${REGION_SD} SD of each region's pial vertices on fsaverage, both hemispheres</div>`;
+  if (S.regions && REGIONS) {
+    lg.innerHTML = Object.entries(REGIONS.regions).map(([id, r], k) =>
+      `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this region on or off"><span class="sw" style="background:${cssOf(regionColour(k))}"></span>` +
+      `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
+      `<div class="small">ellipsoids of ${REGION_SD} SD of each region's pial vertices on fsaverage, both hemispheres; F1 to F12 or a click switch one region</div>`;
+    lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
+  }
 }
 async function toggleRegions() {
   S.regions = !S.regions;
   if (S.regions && !REGIONS) {
-    try { REGIONS = await fetchJSON(REGIONS_JSON); } catch (e) { console.error(e); S.regions = false; }
+    try { REGIONS = await fetchJSON(REGIONS_JSON); S.regionOn = Object.keys(REGIONS.regions).map(() => true); }
+    catch (e) { console.error(e); S.regions = false; }
   }
   applyRegions();
 }
@@ -796,6 +830,11 @@ window.addEventListener("keydown", e => {
   else if (e.key === "1") setT(1);
   else if (e.key === "r" || e.key === "R") toggleRegions();
   else if (e.key === "b" || e.key === "B") togglePair();
+  else if (/^F([1-9]|1[0-2])$/.test(e.key)) {                 // F1 to F12: one region on or off (shown first if needed)
+    e.preventDefault();
+    const k = Number(e.key.slice(1)) - 1;
+    if (!S.regions) toggleRegions(); else toggleRegion(k);
+  }
 });
 function setT(t, fromPlay) {
   if (!fromPlay && S.play) stopPlay();
@@ -906,7 +945,7 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
-window.EXPLODED = { S, CAM, camera, exportPNG, toggleRegions, togglePair, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
+window.EXPLODED = { S, CAM, camera, exportPNG, toggleRegions, togglePair, toggleRegion, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
 </script>
 </body>
 </html>

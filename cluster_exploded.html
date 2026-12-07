@@ -78,7 +78,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops the separation · <b>PNG</b> saves the view</div>
+<div id="hint"><b>wheel</b> pull apart (the brains turn as they part) · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops the separation · <b>PNG</b> saves the view</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -269,6 +269,20 @@ function layerPosK(p, K, t) {
   return [1.15 * R * Math.cos(a), 0.85 * R * Math.sin(a), 0];
 }
 const layerPos = p => layerPosK(p, LAYERS.length, S.t);
+// each brain turns as it leaves the centre, its left side facing outward from the oval, so round the oval the
+// brains are seen from different sides (Lora, 2026-12-07: "I don't want the brain view to be the same as I
+// rotate through the brains' expansion"); the shortest turn, scaled by the separation
+function layerYawK(p, K, t) {
+  const a = Math.PI / 2 - 2 * Math.PI * p / K, r = a - Math.PI;          // -x (the left side) turned to the oval's angle
+  return Math.atan2(Math.sin(r), Math.cos(r)) * t;
+}
+const layerYaw = p => layerYawK(p, LAYERS.length, S.t);
+// a point of a brain in the world: the brain's turn, then its place on the oval
+function worldOfK(xyz, p, K, t) {
+  const [x, y, z] = xyz, P = layerPosK(p, K, t), r = layerYawK(p, K, t), c = Math.cos(r), s = Math.sin(r);
+  return [P[0] + c * x - s * y, P[1] + s * x + c * y, P[2] + z];
+}
+const worldOf = (xyz, p) => worldOfK(xyz, p, LAYERS.length, S.t);
 
 // ── the layers ───────────────────────────────────────────────────────────────
 const patientIndex = () => new Map([...new Set(CONTACTS.patient)].sort().map((p, i) => [p, i]));
@@ -364,6 +378,7 @@ function placeLayers() {
   if (!LINKS) return;
   for (const L of LAYERS) {
     L.group.position.set(...layerPos(L.p));
+    L.group.rotation.z = layerYaw(L.p);
     const iso = S.iso === null || S.iso === L.p;
     L.ghostMat.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
   }
@@ -373,11 +388,11 @@ function placeLayers() {
   if (S.links !== "none") {
     for (const [a, b] of segs) {
       if (S.links === "hover" && a.i !== S.hover) continue;
-      const [x, y, z] = CONTACTS.xyz[a.i], A = layerPos(a.p), B = layerPos(b.p);
+      const xyz = CONTACTS.xyz[a.i], A = worldOf(xyz, a.p), B = worldOf(xyz, b.p);
       const gl = b.g === null ? 1 : glOf(leadOf(b.g, D.K)), v = 0.8 - 0.65 * gl;   // sRGB grey level by the weaker end
       for (const P of [A, B]) {
         col[n] = v; col[n + 1] = v; col[n + 2] = v;
-        pos[n++] = x + P[0]; pos[n++] = y + P[1]; pos[n++] = z + P[2];
+        pos[n++] = P[0]; pos[n++] = P[1]; pos[n++] = P[2];
       }
     }
   }
@@ -389,9 +404,8 @@ function placeLayers() {
     const hit = hits[k];
     h.visible = !!hit;
     if (hit) {
-      const [x, y, z] = CONTACTS.xyz[hit.i], P = layerPos(hit.p);
       const lead = hit.g === null ? null : leadOf(hit.g, D.K);
-      h.position.set(x + P[0], y + P[1], z + P[2]);
+      h.position.set(...worldOf(CONTACTS.xyz[hit.i], hit.p));
       h.scale.setScalar(radiusOf(D.typ ? D.typ[hit.i] : null, lead) * 1.7);
     }
   });
@@ -510,14 +524,14 @@ function placeLabels() {
     const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;        // outward from the oval's centre
     const LH = L.lab.offsetHeight || 110;
     const box = { l: (w > 520 ? 316 : 12) + LW / 2, r: w - 12 - LW / 2, t: 12 + LH / 2, b: h - 36 - LH / 2 };
-    const [bx, by] = screenOf(P[0], P[1] - 15, P[2] + 10);                   // the brain's centre on screen
+    const Cb = worldOf([0, -15, 10], L.p), [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);   // the brain's centre on screen
     let dx = bx - cx, dy = by - cy;
     if (Math.hypot(dx, dy) < 2) { const [qx, qy] = screenOf(ox * 100, -15 + oy * 100, 10); dx = qx - cx; dy = qy - cy; }
     const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
     const sx = dx > 1e-6 ? (box.r - cx) / dx : dx < -1e-6 ? (box.l - cx) / dx : Infinity;
     const sy = dy > 1e-6 ? (box.b - cy) / dy : dy < -1e-6 ? (box.t - cy) / dy : Infinity;
     const s = Math.max(0, Math.min(sx, sy));
-    const [ex, ey] = screenOf(P[0] + ox * 85, P[1] - 15 + oy * 85, P[2] + 10);   // the near edge of the brain
+    const [ex, ey] = screenOf(Cb[0] + ox * 85, Cb[1] + oy * 85, Cb[2]);         // the near edge of the brain
     L.ui = { x: Math.max(box.l, Math.min(box.r, cx + s * dx)), y: Math.max(box.t, Math.min(box.b, cy + s * dy)), w: LW, h: LH, ex, ey, show, box };
   }
   // labels that land on each other are pushed apart, in y when stacked at a side, else in x
@@ -560,7 +574,7 @@ function frame(now) {
 function snapshot() {
   if (!D || !D.byContact) return null;
   const K = D.order.length, out = new Map();
-  for (const [i, hits] of D.byContact) { const P = layerPosK(hits[0].p, K, S.t), [x, y, z] = CONTACTS.xyz[i]; out.set(i, [x + P[0], y + P[1], z + P[2]]); }
+  for (const [i, hits] of D.byContact) out.set(i, worldOfK(CONTACTS.xyz[i], hits[0].p, K, S.t));
   return { from: out, cohort: D.run.cohort_id };
 }
 function morphFrom(prev) {
@@ -569,9 +583,9 @@ function morphFrom(prev) {
   const items = [];
   for (const L of LAYERS) for (const im of L.meshes) {
     im.visible = false;
-    const c = new THREE.Color(), P = layerPos(L.p);
+    const c = new THREE.Color();
     im.userData.hits.forEach((h, n) => {
-      const [x, y, z] = CONTACTS.xyz[h.i], end = [x + P[0], y + P[1], z + P[2]], start = prev.from.get(h.i) || end;
+      const end = worldOf(CONTACTS.xyz[h.i], L.p), start = prev.from.get(h.i) || end;
       const m = new THREE.Matrix4(); im.getMatrixAt(n, m);
       im.getColorAt(n, c);
       items.push({ start, end, r: m.elements[0], col: c.clone() });

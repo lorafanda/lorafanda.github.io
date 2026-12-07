@@ -94,7 +94,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions (<b>F1</b>–<b>F12</b> one at a time) · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions (<b>F1</b>–<b>F12</b> one at a time) · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -133,7 +133,7 @@ const TOUCH_T = 0.12;      // the labels appear once the layers are this far apa
 const VLIM = { dB: 3, ternary: 1 };                     // the centroid's colour limit by unit (the visualizer's)
 const FALLBACK_REP = "concat_bands15";                  // the centroid of a set without a band x time matrix is shown on this
 const LW = 220;                                         // a label's width (css)
-const PAIR_GAP = 185;                                   // mm between the two brains of a pair (both sides, key b)
+const PAIR_GAP = 240;                                   // mm between the two brains of a pair (both sides, key b)
 const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
 const REGION_ALPHA = 0.17, REGION_FADE = 2.0;           // its opacity where it faces the viewer, and how fast it fades to its rim
 const REGIONS_JSON = "language_regions_fsaverage.json";
@@ -184,7 +184,7 @@ const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewe
 scene.add(headlight);
 const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1 };
 // the ring's radius at full separation: room for K brains, twice as much with both sides shown
-const RING = () => 34 * Math.max(5, LAYERS.length) * (S.pair ? 1.9 : 1);
+const RING = () => 34 * Math.max(5, LAYERS.length) * (S.pair ? 2.1 : 1);
 function placeCamera() {
   const a = CAM.az * Math.PI / 180, e = CAM.el * Math.PI / 180;
   // the camera backs off as the ring grows: far enough for the ring plus a brain to fit the shown part of the
@@ -299,7 +299,7 @@ function members() {
 // the layers on a ring round the brain, #1 in front then round, growing with the separation (almost a
 // circle, Lora 2026-12-07)
 function layerPosK(p, K, t) {
-  const a = Math.PI / 2 - 2 * Math.PI * p / K, R = 34 * Math.max(5, K) * (S.pair ? 1.9 : 1) * t;
+  const a = Math.PI / 2 - 2 * Math.PI * p / K, R = 34 * Math.max(5, K) * (S.pair ? 2.1 : 1) * t;
   return [1.03 * R * Math.cos(a), 0.97 * R * Math.sin(a), 0];
 }
 const layerPos = p => layerPosK(p, LAYERS.length, S.t);
@@ -320,6 +320,10 @@ function viewQuaternion(name) {              // brain axes -> camera axes for th
   const x = new THREE.Vector3(...u).cross(z).normalize(), y = z.clone().cross(x);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)).invert();
 }
+// CTRL + DRAG TURNS THE BRAINS THEMSELVES (Lora, 2026-12-07: "at separation 0 I want to rotate the brain to
+// look from all points of view by dragging with ctrl held"): a free rotation in the camera's frame on top of
+// the side chosen under View, the same for every brain; a View button resets it. Plain drag orbits the ring.
+const Q_FREE = new THREE.Quaternion(), _q = new THREE.Quaternion();
 const RQ = new THREE.Quaternion(), RQ2 = new THREE.Quaternion();   // the brains' orientations this frame (placeLayers)
 const RIGHT = new THREE.Vector3(), _v = new THREE.Vector3();        // screen-right in the world, a scratch vector
 // WHICH HEMISPHERE each brain shows (Lora, 2026-12-07: "left / right: only that hemisphere, the other shows in
@@ -541,8 +545,8 @@ function build() {
 function placeLayers() {
   if (!LINKS) return;
   const B = brains();
-  RQ.copy(camera.quaternion).multiply(viewQuaternion(B[0].view));
-  RQ2.copy(camera.quaternion).multiply(viewQuaternion((B[1] || B[0]).view));
+  RQ.copy(camera.quaternion).multiply(Q_FREE).multiply(viewQuaternion(B[0].view));
+  RQ2.copy(camera.quaternion).multiply(Q_FREE).multiply(viewQuaternion((B[1] || B[0]).view));
   RIGHT.set(1, 0, 0).applyQuaternion(camera.quaternion);
   const g = S.pair ? PAIR_GAP / 2 : 0;
   for (const L of LAYERS) {
@@ -842,11 +846,17 @@ function exportPNG() {
 // ── interaction ──────────────────────────────────────────────────────────────
 const cv = renderer.domElement;
 let drag = null;
-cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, turn: e.ctrlKey || e.metaKey }; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener("pointermove", e => {
   if (drag) {
-    CAM.az -= (e.clientX - drag.x) * 0.4; CAM.el = Math.max(4, Math.min(72, CAM.el + (e.clientY - drag.y) * 0.4));
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
     drag.x = e.clientX; drag.y = e.clientY;
+    if (drag.turn) {                      // the brains turn, about the camera's up axis and its right axis
+      Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(0, 1, 0), dx * 0.008));
+      Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(1, 0, 0), dy * 0.008));
+    } else {
+      CAM.az -= dx * 0.4; CAM.el = Math.max(4, Math.min(72, CAM.el + dy * 0.4));
+    }
     return;
   }
   hover(e);
@@ -928,6 +938,7 @@ function panel() {
   $("pairBtn").onclick = togglePair;
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
     S.view = b.dataset.v;                                     // the side every brain shows, whatever the camera does
+    Q_FREE.identity();                                        // and a free turn (ctrl + drag) is undone
     $("views").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
     applyHemis();
   });

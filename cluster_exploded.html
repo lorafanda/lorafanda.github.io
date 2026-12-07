@@ -75,7 +75,7 @@
   <label>Overlays</label>
   <div class="segs" id="overlays">
     <button id="regionsBtn" title="the 14 language regions as ellipsoids on every brain (key r)">regions</button>
-    <button id="pairBtn" title="a second brain per cluster, seen from the other side (key b)">both sides</button>
+    <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
   </div>
   <div id="reglegend"></div>
   <label>Links between a contact's copies</label>
@@ -84,7 +84,7 @@
   </div>
   <label>Contact colour</label>
   <div class="segs" id="colour"><button data-v="cluster" class="on">cluster</button><button data-v="patient">patient</button></div>
-  <label>View <span>the side every brain shows</span></label>
+  <label>View <span>the side every brain shows; left / right: that hemisphere alone</span></label>
   <div class="segs" id="views">
     <button data-v="oblique" class="on">oblique</button><button data-v="left">left</button>
     <button data-v="right">right</button><button data-v="top">top</button>
@@ -135,7 +135,7 @@ const FALLBACK_REP = "concat_bands15";                  // the centroid of a set
 const LW = 220;                                         // a label's width (css)
 const PAIR_GAP = 185;                                   // mm between the two brains of a pair (both sides, key b)
 const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
-const REGION_ALPHA = 0.28, REGION_FADE = 1.6;           // its opacity where it faces the viewer, and how fast it fades to its rim
+const REGION_ALPHA = 0.17, REGION_FADE = 2.0;           // its opacity where it faces the viewer, and how fast it fades to its rim
 const REGIONS_JSON = "language_regions_fsaverage.json";
 
 const $ = id => document.getElementById(id);
@@ -322,13 +322,40 @@ function viewQuaternion(name) {              // brain axes -> camera axes for th
 }
 const RQ = new THREE.Quaternion(), RQ2 = new THREE.Quaternion();   // the brains' orientations this frame (placeLayers)
 const RIGHT = new THREE.Vector3(), _v = new THREE.Vector3();        // screen-right in the world, a scratch vector
-// a point of the first brain of a layer in the world: the brains' orientation, then the brain's place
-function worldOfK(xyz, p, K, t) {
-  const P = layerPosK(p, K, t), g = S.pair ? PAIR_GAP / 2 : 0;
-  _v.set(xyz[0], xyz[1], xyz[2]).applyQuaternion(RQ);
-  return [P[0] - RIGHT.x * g + _v.x, P[1] - RIGHT.y * g + _v.y, P[2] - RIGHT.z * g + _v.z];
+// WHICH HEMISPHERE each brain shows (Lora, 2026-12-07: "left / right: only that hemisphere, the other shows in
+// the back; both sides = the left hemisphere then the right, not both twice"). A lateral view shows one
+// hemisphere; both sides (b) puts the left hemisphere, seen from the left, beside the right hemisphere seen
+// from the right - under another view each hemisphere alone, the second mirrored where the view has a side.
+const MIRROR = { oblique: "obliqueR", obliqueR: "oblique", left: "right", right: "left", top: "top", bottom: "bottom", front: "front", back: "back" };
+function brains() {                          // [{ view, hemi }] for the first brain and, with both sides, the second
+  const lateral = S.view === "left" || S.view === "right";
+  if (!S.pair) return [{ view: S.view, hemi: lateral ? (S.view === "left" ? "lh" : "rh") : null }];
+  return [{ view: lateral ? "left" : S.view, hemi: "lh" }, { view: lateral ? "right" : MIRROR[S.view], hemi: "rh" }];
 }
-const worldOf = (xyz, p) => worldOfK(xyz, p, LAYERS.length, S.t);
+const shown = (hemi, brain) => brain.hemi === null || brain.hemi === hemi;   // is a contact of this hemisphere drawn in that brain
+// a contact's brain: the second one when both sides are shown and the contact is in the right hemisphere
+const brainOf = hemi => (S.pair && hemi === "rh") ? 1 : 0;
+// a point of a brain in the world: the brains' orientation, then the brain's place; hemi says which brain
+function worldOfK(xyz, p, K, t, hemi) {
+  const P = layerPosK(p, K, t), b = brainOf(hemi), g = S.pair ? PAIR_GAP / 2 * (b ? 1 : -1) : 0;
+  _v.set(xyz[0], xyz[1], xyz[2]).applyQuaternion(b ? RQ2 : RQ);
+  return [P[0] + RIGHT.x * g + _v.x, P[1] + RIGHT.y * g + _v.y, P[2] + RIGHT.z * g + _v.z];
+}
+const worldOf = (xyz, p, hemi) => worldOfK(xyz, p, LAYERS.length, S.t, hemi);
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
+function brainMatrices(im, brain) {          // the contacts' matrices, a hidden hemisphere's scaled away
+  im.userData.mats.forEach((m, n) => im.setMatrixAt(n, shown(CONTACTS.hemi[im.userData.hits[n].i], brain) ? m : ZERO));
+  im.instanceMatrix.needsUpdate = true;
+}
+function applyHemis() {                      // the hemisphere each brain shows: ghost, contacts, regions
+  const B = brains();
+  for (const L of LAYERS) B.forEach((brain, b) => {
+    const s = b ? "2" : "";
+    L["ghostL" + s].visible = brain.hemi !== "rh"; L["ghostR" + s].visible = brain.hemi !== "lh";
+    for (const im of L["meshes" + s]) brainMatrices(im, brain);
+    if (L["rmesh" + s]) regionMatrices(L["rmesh" + s], brain);
+  });
+}
 
 // ── the 14 language regions (key r): ellipsoids on every brain ───────────────
 // language_regions_fsaverage.json: per region and hemisphere the centre, the three principal axes and the
@@ -346,13 +373,13 @@ function regionMaterial() {
   };
   return mat;
 }
-const ZERO = new THREE.Matrix4().makeScale(0, 0, 0);
-function regionMatrices(im) {                // the ellipsoids' matrices, a switched-off region scaled away
-  im.userData.mats.forEach((m, n) => im.setMatrixAt(n, S.regionOn[im.userData.region[n]] === false ? ZERO : m));
+function regionMatrices(im, brain) {         // the ellipsoids' matrices, a switched-off region or a hidden hemisphere scaled away
+  im.userData.mats.forEach((m, n) => im.setMatrixAt(n,
+    S.regionOn[im.userData.region[n]] === false || !shown(im.userData.hemi[n], brain) ? ZERO : m));
   im.instanceMatrix.needsUpdate = true;
 }
 function regionMesh() {
-  const ids = Object.keys(REGIONS.regions), names = [], mats = [], region = [];
+  const ids = Object.keys(REGIONS.regions), names = [], mats = [], region = [], hemi = [];
   const im = new THREE.InstancedMesh(SPHERE, regionMaterial(), ids.length * 2);
   const basis = new THREE.Matrix4(), sc = new THREE.Matrix4(), tr = new THREE.Matrix4();
   let n = 0;
@@ -362,20 +389,19 @@ function regionMesh() {
       const H = r[h]; if (!H) continue;
       const [a0, a1, a2] = H.axes_mm.map(v => new THREE.Vector3(...v).normalize());
       basis.makeBasis(a0, a1, a2); sc.makeScale(...H.sd_mm.map(s => s * REGION_SD)); tr.makeTranslation(...H.centre_mm);
-      mats.push(new THREE.Matrix4().copy(tr).multiply(basis).multiply(sc)); region.push(k);
+      mats.push(new THREE.Matrix4().copy(tr).multiply(basis).multiply(sc)); region.push(k); hemi.push(h);
       im.setColorAt(n, regionColour(k)); names.push(`${k + 1} · ${r.name} · ${h}`); n++;
     }
   });
   im.count = n; im.instanceColor.needsUpdate = true;
-  im.renderOrder = 2; Object.assign(im.userData, { names, mats, region });
-  regionMatrices(im);
+  im.renderOrder = 2; Object.assign(im.userData, { names, mats, region, hemi });
   return im;
 }
 // one region on or off on every brain: F1 to F12 for the first twelve, a click on its legend row for any
 function toggleRegion(k) {
   if (!REGIONS || k < 0 || k >= S.regionOn.length) return;
   S.regionOn[k] = !S.regionOn[k];
-  for (const L of LAYERS) for (const im of [L.rmesh, L.rmesh2]) if (im) regionMatrices(im);
+  applyHemis();
   const row = document.querySelector(`#reglegend div[data-k="${k}"]`);
   if (row) row.classList.toggle("off", !S.regionOn[k]);
 }
@@ -385,6 +411,7 @@ function applyRegions() {                    // add or drop the ellipsoids on ev
     if (L[key]) { grp.remove(L[key]); L[key].dispose(); L[key].material.dispose(); L[key] = null; }
     if (S.regions && REGIONS) { L[key] = regionMesh(); grp.add(L[key]); }
   }
+  applyHemis();
   $("regionsBtn").classList.toggle("on", S.regions);
   const lg = $("reglegend");
   lg.classList.toggle("on", S.regions && !!REGIONS);
@@ -404,7 +431,7 @@ async function toggleRegions() {
   }
   applyRegions();
 }
-function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); placeLayers(); }
+function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); applyHemis(); placeLayers(); }
 
 // ── the layers ───────────────────────────────────────────────────────────────
 const patientIndex = () => new Map([...new Set(CONTACTS.patient)].sort().map((p, i) => [p, i]));
@@ -429,6 +456,7 @@ function brainGroup(hits, hue, idx, tmp) {
   const ghostL = new THREE.Mesh(GHOST.lh, ghostMat), ghostR = new THREE.Mesh(GHOST.rh, ghostMat);
   ghostL.renderOrder = ghostR.renderOrder = 0;
   group.add(ghostL, ghostR);
+  const mats = [];
   const solid = hits.filter(h => h.g === null || leadOf(h.g, D.K) >= LEAD_GREY);
   const faint = hits.filter(h => h.g !== null && leadOf(h.g, D.K) < LEAD_GREY);
   const meshes = [];
@@ -445,15 +473,16 @@ function brainGroup(hits, hue, idx, tmp) {
       const r = radiusOf(tv, lead) * (1 - 0.06 * h.rank);
       const [x, y, z] = CONTACTS.xyz[h.i];
       tmp.position.set(x, y, z); tmp.scale.setScalar(r); tmp.updateMatrix();
-      im.setMatrixAt(n, tmp.matrix);
+      im.setMatrixAt(n, tmp.matrix); mats.push(tmp.matrix.clone());
       const base = S.colour === "patient" ? patientColour(CONTACTS.patient[h.i], idx) : hue;
       im.setColorAt(n, mixGrey(base, gl));
     });
+    im.userData.mats = mats.splice(0);
     im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
     group.add(im); meshes.push(im);
   }
   scene.add(group);
-  return { group, ghostMat, meshes };
+  return { group, ghostMat, ghostL, ghostR, meshes };
 }
 function build() {
   clearLayers();
@@ -488,8 +517,8 @@ function build() {
     lead.innerHTML = `<line stroke="#9a9a9a" stroke-width="1"/><circle r="3" fill="#9a9a9a"/>`;
     $("leads").appendChild(lead);
     LAYERS.push({ p, hue, n: hits.length, lab, lead, regions, ui: null,
-                  group: A.group, ghostMat: A.ghostMat, meshes: A.meshes, rmesh: null,
-                  group2: B.group, ghostMat2: B.ghostMat, meshes2: B.meshes, rmesh2: null,
+                  group: A.group, ghostMat: A.ghostMat, ghostL: A.ghostL, ghostR: A.ghostR, meshes: A.meshes, rmesh: null,
+                  group2: B.group, ghostMat2: B.ghostMat, ghostL2: B.ghostL, ghostR2: B.ghostR, meshes2: B.meshes, rmesh2: null,
                   text: `#${p + 1} · cluster ${D.order[p]} · ${hits.length} contacts` + (top ? ` · ${top[0]} ${share}%${share > 50 ? " ★" : ""}` : "") });
   });
   // the lines between the copies of a contact that sits in several layers: positions follow the separation,
@@ -511,8 +540,9 @@ function build() {
 }
 function placeLayers() {
   if (!LINKS) return;
-  RQ.copy(camera.quaternion).multiply(viewQuaternion(S.view));
-  RQ2.copy(camera.quaternion).multiply(viewQuaternion(OPPOSITE[S.view]));
+  const B = brains();
+  RQ.copy(camera.quaternion).multiply(viewQuaternion(B[0].view));
+  RQ2.copy(camera.quaternion).multiply(viewQuaternion((B[1] || B[0]).view));
   RIGHT.set(1, 0, 0).applyQuaternion(camera.quaternion);
   const g = S.pair ? PAIR_GAP / 2 : 0;
   for (const L of LAYERS) {
@@ -530,9 +560,11 @@ function placeLayers() {
   if (S.links !== "none") {
     for (const [a, b] of segs) {
       if (S.links === "hover" && a.i !== S.hover) continue;
-      const xyz = CONTACTS.xyz[a.i], A = worldOf(xyz, a.p), B = worldOf(xyz, b.p);
+      const hemi = CONTACTS.hemi[a.i];
+      if (!shown(hemi, B[brainOf(hemi)])) continue;                    // a hidden hemisphere's contact
+      const xyz = CONTACTS.xyz[a.i], A = worldOf(xyz, a.p, hemi), Bp = worldOf(xyz, b.p, hemi);
       const gl = b.g === null ? 1 : glOf(leadOf(b.g, D.K)), v = 0.8 - 0.65 * gl;   // sRGB grey level by the weaker end
-      for (const P of [A, B]) {
+      for (const P of [A, Bp]) {
         col[n] = v; col[n + 1] = v; col[n + 2] = v;
         pos[n++] = P[0]; pos[n++] = P[1]; pos[n++] = P[2];
       }
@@ -543,11 +575,11 @@ function placeLayers() {
   // the hover rings sit on every copy of the hovered contact
   const hits = S.hover !== null && D.byContact.get(S.hover) || [];
   HILITE.forEach((h, k) => {
-    const hit = hits[k];
-    h.visible = !!hit;
-    if (hit) {
+    const hit = hits[k], hemi = hit && CONTACTS.hemi[hit.i];
+    h.visible = !!hit && shown(hemi, B[brainOf(hemi)]);
+    if (h.visible) {
       const lead = hit.g === null ? null : leadOf(hit.g, D.K);
-      h.position.set(...worldOf(CONTACTS.xyz[hit.i], hit.p));
+      h.position.set(...worldOf(CONTACTS.xyz[hit.i], hit.p, hemi));
       h.scale.setScalar(radiusOf(D.typ ? D.typ[hit.i] : null, lead) * 1.7);
     }
   });
@@ -670,7 +702,8 @@ function placeLabels() {
     const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;        // outward from the ring's centre
     const LH = L.lab.offsetHeight || 110;
     const box = { l: (w > 520 ? 316 : 12) + LW / 2, r: w - 12 - LW / 2, t: 12 + LH / 2, b: h - 36 - LH / 2 };
-    const Cb = worldOf([0, -15, 10], L.p), [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);   // the brain's centre on screen
+    const h0 = brains()[0].hemi, Cb = worldOf([h0 === "lh" ? -32 : h0 === "rh" ? 32 : 0, -15, 10], L.p, "lh");
+    const [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);                            // the first brain's centre on screen
     let dx = bx - cx, dy = by - cy;
     if (Math.hypot(dx, dy) < 2) { const [qx, qy] = screenOf(ox * 100, -15 + oy * 100, 10); dx = qx - cx; dy = qy - cy; }
     const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
@@ -729,15 +762,17 @@ function morphFrom(prev) {
   if (MORPH) MORPH.end();
   if (!prev || prev.cohort !== D.run.cohort_id || S.t < 0.02) return;
   const items = [];
-  for (const L of LAYERS) for (const im of L.meshes) {
-    im.visible = false;
-    const c = new THREE.Color(), end = layerPos(L.p);
-    im.userData.hits.forEach((h, n) => {
-      const start = prev.from.get(h.i) || end;
-      const m = new THREE.Matrix4(); im.getMatrixAt(n, m);
-      im.getColorAt(n, c);
-      items.push({ xyz: CONTACTS.xyz[h.i], start, end, r: m.elements[0], col: c.clone() });
-    });
+  for (const L of LAYERS) {
+    for (const im of L.meshes2) im.visible = false;
+    for (const im of L.meshes) {
+      im.visible = false;
+      const c = new THREE.Color(), end = layerPos(L.p);
+      im.userData.hits.forEach((h, n) => {
+        const start = prev.from.get(h.i) || end;
+        im.getColorAt(n, c);
+        items.push({ xyz: CONTACTS.xyz[h.i], hemi: CONTACTS.hemi[h.i], start, end, r: im.userData.mats[n].elements[0], col: c.clone() });
+      });
+    }
   }
   const mesh = new THREE.InstancedMesh(SPHERE, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), items.length);
   mesh.renderOrder = 1;
@@ -749,20 +784,21 @@ function morphFrom(prev) {
   MORPH = {
     step(now) {
       const u = Math.min(1, (now - t0) / 900), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
-      const g = S.pair ? PAIR_GAP / 2 : 0;
+      const B = brains();
       items.forEach((it, n) => {
-        _v.set(it.xyz[0], it.xyz[1], it.xyz[2]).applyQuaternion(RQ);
-        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e + _v.x - RIGHT.x * g,
-                         it.start[1] + (it.end[1] - it.start[1]) * e + _v.y - RIGHT.y * g,
-                         it.start[2] + (it.end[2] - it.start[2]) * e + _v.z - RIGHT.z * g);
-        tmp.scale.setScalar(it.r); tmp.updateMatrix(); mesh.setMatrixAt(n, tmp.matrix);
+        const b = brainOf(it.hemi), g = S.pair ? PAIR_GAP / 2 * (b ? 1 : -1) : 0;
+        _v.set(it.xyz[0], it.xyz[1], it.xyz[2]).applyQuaternion(b ? RQ2 : RQ);
+        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e + _v.x + RIGHT.x * g,
+                         it.start[1] + (it.end[1] - it.start[1]) * e + _v.y + RIGHT.y * g,
+                         it.start[2] + (it.end[2] - it.start[2]) * e + _v.z + RIGHT.z * g);
+        tmp.scale.setScalar(shown(it.hemi, B[b]) ? it.r : 0); tmp.updateMatrix(); mesh.setMatrixAt(n, tmp.matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
       if (u >= 1) this.end();
     },
     end() {
       scene.remove(mesh); mesh.dispose(); mesh.material.dispose();
-      if (LAYERS === layers) for (const L of LAYERS) for (const im of L.meshes) im.visible = true;
+      if (LAYERS === layers) for (const L of LAYERS) for (const im of [...L.meshes, ...L.meshes2]) im.visible = true;
       MORPH = null;
     },
   };
@@ -893,6 +929,7 @@ function panel() {
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
     S.view = b.dataset.v;                                     // the side every brain shows, whatever the camera does
     $("views").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+    applyHemis();
   });
   for (const [id, key] of [["links", "links"], ["colour", "colour"]])
     $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
@@ -911,7 +948,7 @@ function runSelect() {
   sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(runLabel(r))}</option>`).join("");
   sel.value = S.runId;
   $("runcount").textContent = `${M.runs.length} of this cohort`;
-  sel.onchange = () => { S.runId = sel.value; const r = runOf(S.runId); if (!(r.sweep && r.sweep.ks || [r.k]).includes(S.K)) S.K = r.k; S.iso = null; go(); };
+  sel.onchange = () => { S.runId = sel.value; S.iso = null; go(); };
 }
 function kButtons() {
   const r = runOf(S.runId), ks = (r.sweep && r.sweep.ks) || [r.k];
@@ -925,6 +962,8 @@ async function go(cohortChanged) {
   try {
     const prev = cohortChanged ? null : snapshot();
     if (cohortChanged) { await loadCohort(S.cohort); if (!runOf(S.runId)) S.runId = M.runs[0].id; runSelect(); }
+    const r0 = runOf(S.runId), ks = (r0.sweep && r0.sweep.ks) || [r0.k];
+    if (!ks.includes(S.K)) S.K = ks.includes(r0.k) ? r0.k : ks[0];     // a K the run has (v20's published 7 is outside its 8-12 sweep)
     const d = await loadRun(S.runId, S.K);
     if (my !== going) return;
     D = d;
@@ -944,6 +983,13 @@ async function boot() {
   await go();
   requestAnimationFrame(frame);
 }
+window.addEventListener("hashchange", () => {        // a hash typed or pasted into the address bar
+  const want = decodeURIComponent(location.hash.replace(/^#/, "")).split("|").filter(Boolean);
+  const v = COHORTS[want[0]] ? want.shift() : S.cohort, changed = v !== S.cohort;
+  S.cohort = v;
+  if (want[0]) { S.runId = want[0]; if (want[1]) S.K = Number(want[1]) || S.K; }
+  S.iso = null; go(changed);
+});
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
 window.EXPLODED = { S, CAM, camera, exportPNG, toggleRegions, togglePair, toggleRegion, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
 </script>

@@ -21,7 +21,11 @@
   .segs { display:flex; gap:4px; flex-wrap:wrap; }
   .segs button { background:#2a2d33; color:#cfd2d6; border:1px solid #3a3d44; border-radius:6px; padding:3px 9px; font-size:12px; cursor:pointer; }
   .segs button.on { background:#3b82f6; border-color:#3b82f6; color:#fff; }
-  #note { color:#9aa0a6; font-size:11.5px; margin-top:10px; }
+  #note, .small { color:#9aa0a6; font-size:11.5px; margin-top:10px; }
+  .small { margin-top:4px; }
+  #reglegend { display:none; margin-top:6px; font-size:11px; color:#cfd2d6; line-height:1.5; }
+  #reglegend.on { display:block; }
+  #reglegend .sw { display:inline-block; width:9px; height:9px; border-radius:50%; margin-right:5px; vertical-align:-1px; }
   /* the layer labels: light grey like the glass brain, at the window's border, a leader line to their brain */
   .lab { position:fixed; width:220px; box-sizing:border-box; transform:translate(-50%, -50%); background:#ececec; color:#222;
     border-radius:8px; padding:6px 9px 7px; font-size:12px; cursor:pointer; z-index:4; box-shadow:0 2px 8px rgba(0,0,0,.18);
@@ -53,22 +57,31 @@
   <div class="sub">one layer per cluster · <a id="vizlink" href="cluster_visualizer_v19.html">cluster visualizer</a></div>
   <label>Cohort</label>
   <select id="cohort"></select>
-  <label>Run</label>
+  <label>Run <span id="runcount"></span></label>
   <select id="run"></select>
   <label>Clusters (K)</label>
   <div class="segs" id="ks"></div>
   <label>Minimum loading <span id="minLoadVal">0.00</span></label>
   <input type="range" id="minLoad" min="0" max="0.9" step="0.01" value="0">
+  <label>Mahalanobis <span id="typVal">100%</span></label>
+  <input type="range" id="typMax" min="0" max="100" step="5" value="100">
+  <div class="small" id="typnote">every contact; lower it to keep only the share of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster)</div>
   <label>Separation <span id="tVal">0%</span></label>
   <input type="range" id="t" min="0" max="1" step="0.01" value="0">
   <div class="segs" style="margin-top:6px"><button id="play">play</button><button id="png">PNG</button></div>
+  <label>Overlays</label>
+  <div class="segs" id="overlays">
+    <button id="regionsBtn" title="the 14 language regions as ellipsoids on every brain (key r)">regions</button>
+    <button id="pairBtn" title="a second brain per cluster, seen from the other side (key b)">both sides</button>
+  </div>
+  <div id="reglegend"></div>
   <label>Links between a contact's copies</label>
   <div class="segs" id="links">
     <button data-v="hover" class="on">hovered</button><button data-v="all">all</button><button data-v="none">none</button>
   </div>
   <label>Contact colour</label>
   <div class="segs" id="colour"><button data-v="cluster" class="on">cluster</button><button data-v="patient">patient</button></div>
-  <label>View</label>
+  <label>View <span>the side every brain shows</span></label>
   <div class="segs" id="views">
     <button data-v="oblique" class="on">oblique</button><button data-v="left">left</button>
     <button data-v="right">right</button><button data-v="top">top</button>
@@ -78,7 +91,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>view</b> the side every brain shows, whatever the turn · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -87,12 +100,13 @@ import * as THREE from "three";
 // ─────────────────────────────────────────────────────────────────────────────
 // EXPLODED CLUSTERS (Lora, 2026-12-07: "scrolling should separate the brain with all electrodes into its
 // clusters"). One brain at rest - every contact, once per cluster it belongs to, the copies coincident. The
-// wheel pulls it apart onto an oval round the brain, K layers in figure order, each a faint ghost of the
+// wheel pulls it apart onto a ring round the brain, K layers in figure order, each a faint ghost of the
 // glass brain carrying one cluster's contacts; a label at the window's border, joined to its brain by a
 // leader line, carries the cluster's centroid and its three largest regions. A contact in several clusters
-// has a copy in each, joined by a line when hovered: the sharing is what the explosion shows. Data: the
-// bundles the cluster visualizer reads (contacts, labels per K, the full convex-NMF loadings through
-// rows.bin, typicality), the figure order JSONs, the ghost surfaces of make_ghost_meshes.py.
+// has a copy in each, joined by a line when hovered: the sharing is what the explosion shows. Every brain
+// faces the camera with the side chosen under View. Data: the bundles the cluster visualizer reads
+// (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure order
+// JSONs, the ghost surfaces of make_ghost_meshes.py, and language_regions_fsaverage.json for the regions.
 // ─────────────────────────────────────────────────────────────────────────────
 const REPO      = "https://raw.githubusercontent.com/lorafanda/Analysis_LoraFanda/main/";
 const FSAVG     = REPO + "02_FBM_Clustering/outputs/250_recon/fsaverage/";
@@ -113,10 +127,12 @@ const COHORTS = {
 const GREY = 230;          // what a weak contact fades to (the cluster visualizer's grey)
 const LEAD_GREY = 6;       // below this lead of the loading over the rest, a contact fades to grey and turns faint
 const TOUCH_T = 0.12;      // the labels appear once the layers are this far apart
-const RING = () => 34 * Math.max(5, LAYERS.length);   // the oval's radius at full separation: room for K brains
 const VLIM = { dB: 3, ternary: 1 };                     // the centroid's colour limit by unit (the visualizer's)
 const FALLBACK_REP = "concat_bands15";                  // the centroid of a set without a band x time matrix is shown on this
 const LW = 220;                                         // a label's width (css)
+const PAIR_GAP = 185;                                   // mm between the two brains of a pair (both sides, key b)
+const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
+const REGIONS_JSON = "language_regions_fsaverage.json";
 
 const $ = id => document.getElementById(id);
 const fetchJSON = async u => (await fetch(u, { cache: "no-store" })).json();
@@ -140,10 +156,11 @@ function mixGrey(col, gl) {                // the colour, pulled towards GREY as
 }
 
 // ── state ────────────────────────────────────────────────────────────────────
-const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, t: 0, links: "hover", colour: "cluster",
-            iso: null, hover: null, play: null };
+const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, t: 0, links: "hover", colour: "cluster",
+            view: "oblique", pair: false, regions: false, iso: null, hover: null, play: null };
 let C = null;                                              // the cohort's paths (COHORTS[S.cohort])
 let M = null, CONTACTS = null, ORDER = null, GHOST = {};   // manifest, contacts, figure order, ghost geometries
+let REGIONS = null;                                        // language_regions_fsaverage.json, fetched when first shown
 let D = null;                                              // the run on screen (loadRun)
 let LAYERS = [];                                           // one per cluster in figure order (build)
 let LINKS = null, HILITE = [], MORPH = null;               // the lines between copies; the hover rings; a K / run change in flight
@@ -162,12 +179,14 @@ scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewer, as the glass brain is lit
 scene.add(headlight);
 const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1 };
+// the ring's radius at full separation: room for K brains, twice as much with both sides shown
+const RING = () => 34 * Math.max(5, LAYERS.length) * (S.pair ? 1.9 : 1);
 function placeCamera() {
   const a = CAM.az * Math.PI / 180, e = CAM.el * Math.PI / 180;
-  // the camera backs off as the oval grows: far enough for the oval plus a brain to fit the shown part of the
+  // the camera backs off as the ring grows: far enough for the ring plus a brain to fit the shown part of the
   // frame, in width and in height (the aspect capped, so a wide window does not shrink the brains for nothing)
-  const R = RING() * S.t, tanH = Math.tan(camera.fov / 2 * Math.PI / 180);
-  const need = Math.max((2.3 * R + 230) / (2 * tanH * Math.min(camera.aspect * CAM.frac, 1.7)), (1.7 * R + 230) / (2 * tanH));
+  const R = RING() * S.t, tanH = Math.tan(camera.fov / 2 * Math.PI / 180), extra = S.pair ? PAIR_GAP : 0;
+  const need = Math.max((2.1 * R + 230 + extra) / (2 * tanH * Math.min(camera.aspect * CAM.frac, 1.7)), (1.95 * R + 230) / (2 * tanH));
   const dist = CAM.dist * Math.max(1, need / 430);
   camera.position.set(CAM.target.x - dist * Math.cos(e) * Math.cos(a),
                       CAM.target.y + dist * Math.cos(e) * Math.sin(a),
@@ -248,13 +267,16 @@ async function loadRun(runId, K) {
 
 // ── membership: which contacts sit in which layer ────────────────────────────
 // with the full loadings a contact belongs to every cluster its loading reaches - the minimum, at least
-// chance 1/K - so it can sit in several layers; a hard partition gives one layer per contact
+// chance 1/K - so it can sit in several layers; a hard partition gives one layer per contact. The
+// Mahalanobis slider keeps the share of each cluster closest to its centroid by the typicality rank
+// (the bundle's diagonal Mahalanobis distance, ranked within the cluster); contacts without a rank stay.
 function members() {
   const K = D.order.length, floor = Math.max(S.minLoad, 1 / Math.max(2, D.K));
   const layers = D.order.map(() => []), byContact = new Map();
   for (const i of (CONTACTS.cohorts[D.run.cohort_id] || [])) {
     const L = D.labels && D.labels[i];
     if (!Array.isArray(L) || !L.length) continue;
+    if (D.typ && S.typMax < 1) { const tv = D.typ[i]; if (tv !== 255 && tv / 200 > S.typMax) continue; }
     const hits = [];
     if (D.G) {
       D.order.forEach((c, p) => { const g = D.G(i, c); if (g != null && g > 0 && g >= floor) hits.push({ p, g }); });
@@ -269,45 +291,135 @@ function members() {
   return { layers, byContact, K };
 }
 
-// ── the oval ─────────────────────────────────────────────────────────────────
-// the layers on an oval round the brain, #1 in front then round, growing with the separation
+// ── the ring, and how every brain faces the camera ───────────────────────────
+// the layers on a ring round the brain, #1 in front then round, growing with the separation (almost a
+// circle, Lora 2026-12-07)
 function layerPosK(p, K, t) {
-  const a = Math.PI / 2 - 2 * Math.PI * p / K, R = 34 * Math.max(5, K) * t;
-  return [1.15 * R * Math.cos(a), 0.85 * R * Math.sin(a), 0];
+  const a = Math.PI / 2 - 2 * Math.PI * p / K, R = 34 * Math.max(5, K) * (S.pair ? 1.9 : 1) * t;
+  return [1.03 * R * Math.cos(a), 0.97 * R * Math.sin(a), 0];
 }
 const layerPos = p => layerPosK(p, LAYERS.length, S.t);
 // EVERY BRAIN FACES THE CAMERA with the side the View buttons choose (Lora, 2026-12-07: "if I click left, I
 // want to see the left of the brain in every orientation and rotation; the brain must not rotate as I rotate
 // the exploded view"): the brains share one orientation, the camera's times the chosen side's, set every
-// frame, so a turn of the view turns the arrangement on the oval and never a brain
+// frame, so a turn of the view turns the arrangement on the ring and never a brain. With both sides on
+// (key b) a second brain stands to the right of each, showing the opposite side.
 const VIEWS = {                              // [where the viewer stands, in brain coordinates], [what is up]
-  oblique: [[-1, 0.6, 0.7], [0, 0, 1]], left: [[-1, 0, 0], [0, 0, 1]], right: [[1, 0, 0], [0, 0, 1]],
-  top: [[0, 0, 1], [0, 1, 0]], front: [[0, 1, 0], [0, 0, 1]], back: [[0, -1, 0], [0, 0, 1]],
+  oblique: [[-1, 0.6, 0.7], [0, 0, 1]], obliqueR: [[1, 0.6, 0.7], [0, 0, 1]],
+  left: [[-1, 0, 0], [0, 0, 1]], right: [[1, 0, 0], [0, 0, 1]],
+  top: [[0, 0, 1], [0, 1, 0]], bottom: [[0, 0, -1], [0, 1, 0]],
+  front: [[0, 1, 0], [0, 0, 1]], back: [[0, -1, 0], [0, 0, 1]],
 };
+const OPPOSITE = { oblique: "obliqueR", obliqueR: "oblique", left: "right", right: "left", top: "bottom", bottom: "top", front: "back", back: "front" };
 function viewQuaternion(name) {              // brain axes -> camera axes for that viewer
   const [d, u] = VIEWS[name], z = new THREE.Vector3(...d).normalize();
   const x = new THREE.Vector3(...u).cross(z).normalize(), y = z.clone().cross(x);
   return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)).invert();
 }
-let Q_VIEW = viewQuaternion("oblique");
-const RQ = new THREE.Quaternion(), _v = new THREE.Vector3();   // the brains' orientation this frame (placeLayers)
-// a point of a brain in the world: the brains' orientation, then the brain's place on the oval
+const RQ = new THREE.Quaternion(), RQ2 = new THREE.Quaternion();   // the brains' orientations this frame (placeLayers)
+const RIGHT = new THREE.Vector3(), _v = new THREE.Vector3();        // screen-right in the world, a scratch vector
+// a point of the first brain of a layer in the world: the brains' orientation, then the brain's place
 function worldOfK(xyz, p, K, t) {
-  const P = layerPosK(p, K, t);
+  const P = layerPosK(p, K, t), g = S.pair ? PAIR_GAP / 2 : 0;
   _v.set(xyz[0], xyz[1], xyz[2]).applyQuaternion(RQ);
-  return [P[0] + _v.x, P[1] + _v.y, P[2] + _v.z];
+  return [P[0] - RIGHT.x * g + _v.x, P[1] - RIGHT.y * g + _v.y, P[2] - RIGHT.z * g + _v.z];
 }
 const worldOf = (xyz, p) => worldOfK(xyz, p, LAYERS.length, S.t);
+
+// ── the 14 language regions (key r): ellipsoids on every brain ───────────────
+// language_regions_fsaverage.json: per region and hemisphere the centre, the three principal axes and the
+// SD along each, over the region's pial vertices; drawn as an ellipsoid of REGION_SD SDs, one colour per region
+const regionColour = k => new THREE.Color().setHSL((k * 0.618034) % 1, 0.72, 0.46, THREE.SRGBColorSpace);
+function regionMesh() {
+  const ids = Object.keys(REGIONS.regions), names = [];
+  const mat = new THREE.MeshPhongMaterial({ transparent: true, opacity: 0.32, depthWrite: false, side: THREE.DoubleSide, shininess: 8 });
+  const im = new THREE.InstancedMesh(SPHERE, mat, ids.length * 2);
+  const m = new THREE.Matrix4(), basis = new THREE.Matrix4(), sc = new THREE.Matrix4(), tr = new THREE.Matrix4();
+  let n = 0;
+  ids.forEach((id, k) => {
+    const r = REGIONS.regions[id];
+    for (const h of ["lh", "rh"]) {
+      const H = r[h]; if (!H) continue;
+      const [a0, a1, a2] = H.axes_mm.map(v => new THREE.Vector3(...v).normalize());
+      basis.makeBasis(a0, a1, a2); sc.makeScale(...H.sd_mm.map(s => s * REGION_SD)); tr.makeTranslation(...H.centre_mm);
+      m.copy(tr).multiply(basis).multiply(sc);
+      im.setMatrixAt(n, m); im.setColorAt(n, regionColour(k)); names.push(`${r.name} · ${h}`); n++;
+    }
+  });
+  im.count = n; im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+  im.renderOrder = 2; im.userData.names = names;
+  return im;
+}
+function applyRegions() {                    // add or drop the ellipsoids on every brain; the legend follows
+  for (const L of LAYERS) for (const side of ["", "2"]) {
+    const key = "rmesh" + side, grp = L["group" + side];
+    if (L[key]) { grp.remove(L[key]); L[key].dispose(); L[key].material.dispose(); L[key] = null; }
+    if (S.regions && REGIONS) { L[key] = regionMesh(); grp.add(L[key]); }
+  }
+  $("regionsBtn").classList.toggle("on", S.regions);
+  const lg = $("reglegend");
+  lg.classList.toggle("on", S.regions && !!REGIONS);
+  if (S.regions && REGIONS) lg.innerHTML = Object.entries(REGIONS.regions).map(([id, r], k) =>
+    `<div><span class="sw" style="background:${cssOf(regionColour(k))}"></span>${esc(r.name)}</div>`).join("") +
+    `<div class="small">ellipsoids of ${REGION_SD} SD of each region's pial vertices on fsaverage, both hemispheres</div>`;
+}
+async function toggleRegions() {
+  S.regions = !S.regions;
+  if (S.regions && !REGIONS) {
+    try { REGIONS = await fetchJSON(REGIONS_JSON); } catch (e) { console.error(e); S.regions = false; }
+  }
+  applyRegions();
+}
+function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); placeLayers(); }
 
 // ── the layers ───────────────────────────────────────────────────────────────
 const patientIndex = () => new Map([...new Set(CONTACTS.patient)].sort().map((p, i) => [p, i]));
 const patientColour = (pid, idx) => new THREE.Color().setHSL(((idx.get(pid) * 137.508) % 360) / 360, 0.66, 0.56, THREE.SRGBColorSpace);
 function clearLayers() {
-  for (const L of LAYERS) { scene.remove(L.group); L.ghostMat.dispose(); for (const m of L.meshes) { m.dispose(); m.material.dispose(); } }
+  for (const L of LAYERS) for (const side of ["", "2"]) {
+    const grp = L["group" + side]; scene.remove(grp);
+    L["ghostMat" + side].dispose();
+    for (const m of L["meshes" + side]) { m.dispose(); m.material.dispose(); }
+    const rm = L["rmesh" + side]; if (rm) { rm.dispose(); rm.material.dispose(); }
+  }
   LAYERS = [];
   if (LINKS) { scene.remove(LINKS); LINKS.geometry.dispose(); LINKS = null; }
   for (const h of HILITE) h.visible = false;
   $("labels").innerHTML = ""; $("leads").innerHTML = "";
+}
+// one brain of a layer: the ghost, both hemispheres, and the cluster's contacts, solid where the lead is
+// clear and faint (one translucent mesh) where it is not
+function brainGroup(hits, hue, idx, tmp) {
+  const group = new THREE.Group();
+  const ghostMat = new THREE.MeshPhongMaterial({ color: 0xcdc6be, transparent: true, opacity: 0.03, depthWrite: false, shininess: 40 });
+  const ghostL = new THREE.Mesh(GHOST.lh, ghostMat), ghostR = new THREE.Mesh(GHOST.rh, ghostMat);
+  ghostL.renderOrder = ghostR.renderOrder = 0;
+  group.add(ghostL, ghostR);
+  const solid = hits.filter(h => h.g === null || leadOf(h.g, D.K) >= LEAD_GREY);
+  const faint = hits.filter(h => h.g !== null && leadOf(h.g, D.K) < LEAD_GREY);
+  const meshes = [];
+  for (const [list, mat, order] of [[solid, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), 1],
+                                     [faint, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333, transparent: true, opacity: 0.45, depthWrite: false }), 2]]) {
+    if (!list.length) continue;
+    const im = new THREE.InstancedMesh(SPHERE, mat, list.length);
+    im.renderOrder = order;
+    im.userData.hits = list; im.userData.faint = list === faint;
+    list.forEach((h, n) => {
+      const lead = h.g === null ? null : leadOf(h.g, D.K), gl = lead === null ? 1 : glOf(lead);
+      const tv = D.typ ? D.typ[h.i] : null;
+      // the copies of one contact coincide at rest: the strongest is the largest, so it is the one seen
+      const r = radiusOf(tv, lead) * (1 - 0.06 * h.rank);
+      const [x, y, z] = CONTACTS.xyz[h.i];
+      tmp.position.set(x, y, z); tmp.scale.setScalar(r); tmp.updateMatrix();
+      im.setMatrixAt(n, tmp.matrix);
+      const base = S.colour === "patient" ? patientColour(CONTACTS.patient[h.i], idx) : hue;
+      im.setColorAt(n, mixGrey(base, gl));
+    });
+    im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+    group.add(im); meshes.push(im);
+  }
+  scene.add(group);
+  return { group, ghostMat, meshes };
 }
 function build() {
   clearLayers();
@@ -316,38 +428,9 @@ function build() {
   D.byContact = byContact;
   const idx = patientIndex(), tmp = new THREE.Object3D();
   layers.forEach((hits, p) => {
-    const group = new THREE.Group();
     const hue = hueOf(p, K);
-    // the ghost: both hemispheres, bone, faint; its opacity follows the separation (placeLayers)
-    const ghostMat = new THREE.MeshPhongMaterial({ color: 0xcdc6be, transparent: true, opacity: 0.03, depthWrite: false, shininess: 40 });
-    const ghostL = new THREE.Mesh(GHOST.lh, ghostMat), ghostR = new THREE.Mesh(GHOST.rh, ghostMat);
-    ghostL.renderOrder = ghostR.renderOrder = 0;
-    group.add(ghostL, ghostR);
-    // the contacts: solid where the lead is clear, faint (one translucent mesh) where it is not
-    const solid = hits.filter(h => h.g === null || leadOf(h.g, D.K) >= LEAD_GREY);
-    const faint = hits.filter(h => h.g !== null && leadOf(h.g, D.K) < LEAD_GREY);
-    const meshes = [];
-    for (const [list, mat, order] of [[solid, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), 1],
-                                       [faint, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333, transparent: true, opacity: 0.45, depthWrite: false }), 2]]) {
-      if (!list.length) continue;
-      const im = new THREE.InstancedMesh(SPHERE, mat, list.length);
-      im.renderOrder = order;
-      im.userData.hits = list; im.userData.faint = list === faint;
-      list.forEach((h, n) => {
-        const lead = h.g === null ? null : leadOf(h.g, D.K), gl = lead === null ? 1 : glOf(lead);
-        const tv = D.typ ? D.typ[h.i] : null;
-        // the copies of one contact coincide at rest: the strongest is the largest, so it is the one seen
-        const r = radiusOf(tv, lead) * (1 - 0.06 * h.rank);
-        const [x, y, z] = CONTACTS.xyz[h.i];
-        tmp.position.set(x, y, z); tmp.scale.setScalar(r); tmp.updateMatrix();
-        im.setMatrixAt(n, tmp.matrix);
-        const base = S.colour === "patient" ? patientColour(CONTACTS.patient[h.i], idx) : hue;
-        im.setColorAt(n, mixGrey(base, gl));
-      });
-      im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
-      group.add(im); meshes.push(im);
-    }
-    scene.add(group);
+    const A = brainGroup(hits, hue, idx, tmp), B = brainGroup(hits, hue, idx, tmp);   // the brain, and its other side (key b)
+    B.group.visible = S.pair;
     // the label: cluster, members, the patient holding most (a star over half), the three largest regions
     const pat = {}, reg = {};
     for (const h of hits) {
@@ -370,7 +453,9 @@ function build() {
     const lead = document.createElementNS("http://www.w3.org/2000/svg", "g");
     lead.innerHTML = `<line stroke="#9a9a9a" stroke-width="1"/><circle r="3" fill="#9a9a9a"/>`;
     $("leads").appendChild(lead);
-    LAYERS.push({ p, group, ghostMat, meshes, lab, lead, n: hits.length, hue, regions, ui: null,
+    LAYERS.push({ p, hue, n: hits.length, lab, lead, regions, ui: null,
+                  group: A.group, ghostMat: A.ghostMat, meshes: A.meshes, rmesh: null,
+                  group2: B.group, ghostMat2: B.ghostMat, meshes2: B.meshes, rmesh2: null,
                   text: `#${p + 1} · cluster ${D.order[p]} · ${hits.length} contacts` + (top ? ` · ${top[0]} ${share}%${share > 50 ? " ★" : ""}` : "") });
   });
   // the lines between the copies of a contact that sits in several layers: positions follow the separation,
@@ -385,18 +470,25 @@ function build() {
   LINKS.renderOrder = 3;
   scene.add(LINKS);
   applyIso();
+  applyRegions();
   note();
   placeLayers();
   drawCentroids();
 }
 function placeLayers() {
   if (!LINKS) return;
-  RQ.copy(camera.quaternion).multiply(Q_VIEW);
+  RQ.copy(camera.quaternion).multiply(viewQuaternion(S.view));
+  RQ2.copy(camera.quaternion).multiply(viewQuaternion(OPPOSITE[S.view]));
+  RIGHT.set(1, 0, 0).applyQuaternion(camera.quaternion);
+  const g = S.pair ? PAIR_GAP / 2 : 0;
   for (const L of LAYERS) {
-    L.group.position.set(...layerPos(L.p));
+    const P = layerPos(L.p), iso = S.iso === null || S.iso === L.p;
+    L.group.position.set(P[0] - RIGHT.x * g, P[1] - RIGHT.y * g, P[2] - RIGHT.z * g);
     L.group.quaternion.copy(RQ);
-    const iso = S.iso === null || S.iso === L.p;
-    L.ghostMat.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
+    L.group2.visible = S.pair;
+    L.group2.position.set(P[0] + RIGHT.x * g, P[1] + RIGHT.y * g, P[2] + RIGHT.z * g);
+    L.group2.quaternion.copy(RQ2);
+    L.ghostMat.opacity = L.ghostMat2.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
   }
   // the links: every pair of consecutive copies, or the hovered contact's only
   const segs = LINKS.geometry.userData.segs, pos = LINKS.geometry.attributes.position.array, col = LINKS.geometry.attributes.color.array;
@@ -429,7 +521,7 @@ function placeLayers() {
 function applyIso() {
   for (const L of LAYERS) {
     const on = S.iso === null || S.iso === L.p;
-    for (const im of L.meshes) {
+    for (const im of [...L.meshes, ...L.meshes2]) {
       const m = im.material, faint = im.userData.faint;
       m.transparent = !on || faint; m.opacity = on ? (faint ? 0.45 : 1) : (faint ? 0.08 : 0.15);
       m.depthWrite = on && !faint; m.needsUpdate = true;
@@ -442,6 +534,10 @@ function note() {
   $("note").innerHTML = `${n} contacts drawn, ${copies} memberships${D.G ? "" : " (hard partition: one layer per contact)"}. ` +
     `A contact belongs to every cluster its loading reaches (the minimum, at least chance 1/K). Colour = how clearly it belongs ` +
     `(its loading's lead; faint below ${LEAD_GREY}); size = how typical it is of the cluster. Pull the layers apart to see the shared ones.`;
+  $("typnote").textContent = !D.typ ? "no typicality rank for this run at this K"
+    : S.typMax >= 1 ? "every contact; lower it to keep only the share of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster)"
+    : `the ${Math.round(S.typMax * 100)}% of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster); the rest is not drawn`;
+  $("typMax").disabled = !D.typ;
 }
 
 // ── the centroids (2026-12-07, Lora: "once expanded include the centroid") ───
@@ -526,7 +622,7 @@ async function drawCentroids() {
 
 // ── the labels at the window's border, each joined to its brain ──────────────
 // (Lora, 2026-12-07: "light grey like the brain, pointing to the outside area of each brain but far away
-// from it, in the border of the window"). Each label goes from the oval's centre through its brain to the
+// from it, in the border of the window"). Each label goes from the ring's centre through its brain to the
 // border of the window (inside a margin, clear of the panel); labels that land on each other are pushed
 // apart; a leader line runs from the label to the near edge of its brain.
 const v3 = new THREE.Vector3();
@@ -537,7 +633,7 @@ function placeLabels() {
   const facing = Math.cos(CAM.az * Math.PI / 180) >= 0 ? -1 : 1;
   for (const L of LAYERS) {
     const P = layerPos(L.p), r = Math.hypot(P[0], P[1]);
-    const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;        // outward from the oval's centre
+    const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;        // outward from the ring's centre
     const LH = L.lab.offsetHeight || 110;
     const box = { l: (w > 520 ? 316 : 12) + LW / 2, r: w - 12 - LW / 2, t: 12 + LH / 2, b: h - 36 - LH / 2 };
     const Cb = worldOf([0, -15, 10], L.p), [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);   // the brain's centre on screen
@@ -587,11 +683,12 @@ function frame(now) {
 
 // ── a K or run change moves every contact from its old layer to its new one ───
 // (the fifth suggestion of 2026-12-07): the new layers are built at once, their contacts hidden; a stand-in
-// of the same spheres starts where each contact's strongest copy was and arrives in 900 ms
+// of the same spheres starts where each contact's strongest copy was and arrives in 900 ms, following the
+// brains' orientation on the way
 function snapshot() {
   if (!D || !D.byContact) return null;
   const K = D.order.length, out = new Map();
-  for (const [i, hits] of D.byContact) out.set(i, layerPosK(hits[0].p, K, S.t));   // its brain's place on the oval
+  for (const [i, hits] of D.byContact) out.set(i, layerPosK(hits[0].p, K, S.t));   // its brain's place on the ring
   return { from: out, cohort: D.run.cohort_id };
 }
 function morphFrom(prev) {
@@ -618,10 +715,12 @@ function morphFrom(prev) {
   MORPH = {
     step(now) {
       const u = Math.min(1, (now - t0) / 900), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
+      const g = S.pair ? PAIR_GAP / 2 : 0;
       items.forEach((it, n) => {
         _v.set(it.xyz[0], it.xyz[1], it.xyz[2]).applyQuaternion(RQ);
-        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e + _v.x, it.start[1] + (it.end[1] - it.start[1]) * e + _v.y,
-                         it.start[2] + (it.end[2] - it.start[2]) * e + _v.z);
+        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e + _v.x - RIGHT.x * g,
+                         it.start[1] + (it.end[1] - it.start[1]) * e + _v.y - RIGHT.y * g,
+                         it.start[2] + (it.end[2] - it.start[2]) * e + _v.z - RIGHT.z * g);
         tmp.scale.setScalar(it.r); tmp.updateMatrix(); mesh.setMatrixAt(n, tmp.matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
@@ -695,6 +794,8 @@ window.addEventListener("keydown", e => {
   else if (e.key === "Escape") { S.iso = null; applyIso(); }
   else if (e.key === "0") setT(0);
   else if (e.key === "1") setT(1);
+  else if (e.key === "r" || e.key === "R") toggleRegions();
+  else if (e.key === "b" || e.key === "B") togglePair();
 });
 function setT(t, fromPlay) {
   if (!fromPlay && S.play) stopPlay();
@@ -713,11 +814,19 @@ function hover(e) {
   if (!D || !D.byContact || MORPH) return;
   mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(mouse, camera);
-  const meshes = LAYERS.flatMap(L => L.meshes), hit = ray.intersectObjects(meshes, false)[0];
+  const tip = $("tip");
+  // the contacts first - a region's ellipsoid would otherwise catch the ray before the contacts inside it
+  const meshes = LAYERS.flatMap(L => S.pair ? [...L.meshes, ...L.meshes2] : L.meshes), hit = ray.intersectObjects(meshes, false)[0];
   const i = hit ? hit.object.userData.hits[hit.instanceId].i : null;
   if (i !== S.hover) { S.hover = i; placeLayers(); }
-  const tip = $("tip");
-  if (i === null) { tip.style.display = "none"; return; }
+  if (i === null) {
+    const rms = S.regions ? LAYERS.flatMap(L => [L.rmesh, S.pair ? L.rmesh2 : null].filter(Boolean)) : [];
+    const rh = rms.length ? ray.intersectObjects(rms, false)[0] : null;
+    if (!rh) { tip.style.display = "none"; return; }
+    tip.innerHTML = `<b>${esc(rh.object.userData.names[rh.instanceId])}</b> · ellipsoid of ${REGION_SD} SD`;
+    tip.style.display = "block"; tip.style.left = `${Math.min(innerWidth - 330, e.clientX + 14)}px`; tip.style.top = `${e.clientY + 14}px`;
+    return;
+  }
   const hits = D.byContact.get(i) || [];
   const dk = CONTACTS.dk && CONTACTS.dk[i] >= 0 ? CONTACTS.dk_regions[CONTACTS.dk[i]] : "no cortical label";
   const tv = D.typ ? D.typ[i] : null;
@@ -736,11 +845,14 @@ function panel() {
   co.value = S.cohort;
   co.onchange = async () => { S.cohort = co.value; S.runId = COHORTS[S.cohort].run; S.K = COHORTS[S.cohort].K; S.iso = null; await go(true); };
   $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };   // build draws the centroids too
+  $("typMax").oninput = e => { S.typMax = Number(e.target.value) / 100; $("typVal").textContent = `${e.target.value}%`; build(); };
   $("t").oninput = e => setT(Number(e.target.value));
   $("play").onclick = togglePlay;
   $("png").onclick = exportPNG;
+  $("regionsBtn").onclick = toggleRegions;
+  $("pairBtn").onclick = togglePair;
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
-    Q_VIEW = viewQuaternion(b.dataset.v);                   // the side every brain shows, whatever the camera does
+    S.view = b.dataset.v;                                     // the side every brain shows, whatever the camera does
     $("views").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
   });
   for (const [id, key] of [["links", "links"], ["colour", "colour"]])
@@ -749,10 +861,17 @@ function panel() {
       if (key === "colour") build(); else placeLayers();
     });
 }
+// the cohort's own runs (the manifest of its bundle holds nothing else): method and feature set, and when
+// the fit ran, so the batch is visible - the "(v16)" of the track labels is the feature-set definition, not a cohort
+const runLabel = r => {
+  const stamp = String(r.run || ""), when = stamp.length >= 13 ? `${stamp.slice(0, 4)}-${stamp.slice(4, 6)}-${stamp.slice(6, 8)} ${stamp.slice(9, 11)}:${stamp.slice(11, 13)}` : stamp;
+  return `${(r.track_label || r.id).replace(/\s*\(v\d+\)\s*$/, "")} · ${when}`;
+};
 function runSelect() {
   const sel = $("run");
-  sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(r.track_label || r.id)}</option>`).join("");
+  sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(runLabel(r))}</option>`).join("");
   sel.value = S.runId;
+  $("runcount").textContent = `${M.runs.length} of this cohort`;
   sel.onchange = () => { S.runId = sel.value; const r = runOf(S.runId); if (!(r.sweep && r.sweep.ks || [r.k]).includes(S.K)) S.K = r.k; S.iso = null; go(); };
 }
 function kButtons() {
@@ -787,7 +906,7 @@ async function boot() {
   requestAnimationFrame(frame);
 }
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
-window.EXPLODED = { S, CAM, camera, exportPNG, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
+window.EXPLODED = { S, CAM, camera, exportPNG, toggleRegions, togglePair, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
 </script>
 </body>
 </html>

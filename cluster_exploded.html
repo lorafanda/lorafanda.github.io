@@ -1,0 +1,469 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Exploded clusters (cohort v19)</title>
+<style>
+  html, body { margin:0; height:100%; background:#fff; overflow:hidden;
+    font:13px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; color:#1a1a1a; }
+  #view { position:fixed; inset:0; }
+  #view canvas { display:block; }
+  #panel { position:fixed; top:14px; left:14px; width:272px; background:#1f2126; color:#e8e8ea; border-radius:10px;
+    padding:12px 14px 14px; box-shadow:0 6px 24px rgba(0,0,0,.35); z-index:5; }
+  #panel h1 { font-size:14px; margin:0; }
+  #panel .sub { color:#9aa0a6; font-size:11.5px; margin:2px 0 8px; }
+  #panel label { display:block; color:#9aa0a6; font-size:10.5px; text-transform:uppercase; letter-spacing:.06em; margin:10px 0 4px; }
+  #panel label span { text-transform:none; letter-spacing:0; color:#cfd2d6; float:right; }
+  #panel select, #panel input[type=range] { width:100%; box-sizing:border-box; }
+  #panel select { background:#2a2d33; color:#e8e8ea; border:1px solid #3a3d44; border-radius:6px; padding:4px 6px; font-size:12px; }
+  .segs { display:flex; gap:4px; flex-wrap:wrap; }
+  .segs button { background:#2a2d33; color:#cfd2d6; border:1px solid #3a3d44; border-radius:6px; padding:3px 9px; font-size:12px; cursor:pointer; }
+  .segs button.on { background:#3b82f6; border-color:#3b82f6; color:#fff; }
+  #note { color:#9aa0a6; font-size:11.5px; margin-top:10px; }
+  .lab { position:fixed; transform:translate(-100%, -50%); background:rgba(31,33,38,.92); color:#e8e8ea; border-radius:8px;
+    padding:5px 9px; font-size:12px; white-space:nowrap; cursor:pointer; z-index:4; box-shadow:0 3px 12px rgba(0,0,0,.3);
+    border-right:6px solid #888; transition:opacity .15s; }
+  .lab b { font-size:12.5px; }
+  .lab span { color:#b8bcc2; }
+  .lab i { color:#f08080; font-style:normal; }
+  #tip { position:fixed; display:none; background:rgba(31,33,38,.95); color:#e8e8ea; border-radius:8px; padding:7px 10px;
+    font-size:12px; z-index:6; pointer-events:none; max-width:320px; box-shadow:0 3px 12px rgba(0,0,0,.3); }
+  #tip b { color:#fff; }
+  #tip .row { display:flex; gap:8px; align-items:center; margin-top:2px; }
+  #tip .sw { width:10px; height:10px; border-radius:50%; display:inline-block; }
+  #hint { position:fixed; left:0; right:0; bottom:8px; text-align:center; color:#8a8f96; font-size:11.5px; z-index:3; pointer-events:none; }
+  #hint b { color:#444; font-weight:600; }
+  #status { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; color:#666; font-size:14px;
+    background:#fff; z-index:7; }
+  #status.gone { display:none; }
+  a { color:#8ab4f8; }
+</style>
+<script type="importmap">{ "imports": { "three": "https://unpkg.com/three@0.170.0/build/three.module.js" } }</script>
+</head>
+<body>
+<div id="view"></div>
+<div id="panel">
+  <h1>Exploded clusters</h1>
+  <div class="sub">cohort v19 · one layer per cluster · <a href="cluster_visualizer_v19.html">cluster visualizer</a></div>
+  <label>Run</label>
+  <select id="run"></select>
+  <label>Clusters (K)</label>
+  <div class="segs" id="ks"></div>
+  <label>Minimum loading <span id="minLoadVal">0.00</span></label>
+  <input type="range" id="minLoad" min="0" max="0.9" step="0.01" value="0">
+  <label>Separation <span id="tVal">0%</span></label>
+  <input type="range" id="t" min="0" max="1" step="0.01" value="0">
+  <label>Links between a contact's copies</label>
+  <div class="segs" id="links">
+    <button data-v="hover" class="on">hovered</button><button data-v="all">all</button><button data-v="none">none</button>
+  </div>
+  <label>Contact colour</label>
+  <div class="segs" id="colour"><button data-v="cluster" class="on">cluster</button><button data-v="patient">patient</button></div>
+  <div id="note">—</div>
+</div>
+<div id="labels"></div>
+<div id="tip"></div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers</div>
+<div id="status">Loading…</div>
+
+<script type="module">
+import * as THREE from "three";
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EXPLODED CLUSTERS (Lora, 2026-12-07: "scrolling should separate the brain with all electrodes into its
+// clusters"). One brain at rest - every contact, once per cluster it belongs to, the copies coincident. The
+// wheel pulls it apart along the vertical axis into K layers in figure order, each a faint ghost of the
+// glass brain carrying one cluster's contacts. A contact in several clusters has a copy in each, joined by
+// a line when hovered: the sharing is what the explosion shows. Data: the v19 bundle the cluster visualizer
+// reads (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure
+// order of cluster_visualizer_v19_order.json, and the ghost surfaces of make_ghost_meshes.py.
+// ─────────────────────────────────────────────────────────────────────────────
+const REPO      = "https://raw.githubusercontent.com/lorafanda/Analysis_LoraFanda/main/";
+const FSAVG     = REPO + "02_FBM_Clustering/outputs/250_recon/fsaverage/";
+const BUNDLE    = FSAVG + "coverage_viz_v19/";
+const CENTROIDS = REPO + "02_FBM_Clustering/outputs/clustering/paper_web/centroids_v19/";
+const ORDER_JSON = "cluster_visualizer_v19_order.json";
+const DEFAULT_RUN = "cnmf__concat_bands15__20261126_152829", DEFAULT_K = 7;   // the paper's main cell
+const GREY = 230;          // what a weak contact fades to (the cluster visualizer's grey)
+const LEAD_GREY = 6;       // below this lead of the loading over the rest, a contact fades to grey and turns faint
+const SPACING = 110;       // mm between layers at full separation - a brain is about this tall
+const TOUCH_T = 0.12;      // the labels appear once the layers are this far apart
+
+const $ = id => document.getElementById(id);
+const fetchJSON = async u => (await fetch(u, { cache: "no-store" })).json();
+const fetchBin  = async u => (await fetch(u, { cache: "no-store" })).arrayBuffer();
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+
+// ── the rules, as on the cluster visualizer ──────────────────────────────────
+// a loading is a share of K components; its lead over the rest - top over the mean of the others - is 1
+// at chance and means the same at every K; below LEAD_GREY the contact fades to grey (the square of the
+// ramp) and turns faint; size is the typicality rank within the cluster (closest to the centroid = largest)
+const leadOf = (g, K) => g >= 1 ? 1e9 : g * (K - 1) / (1 - g);
+const glOf = lead => Math.pow(Math.max(0, Math.min(1, (lead - 1) / (LEAD_GREY - 1))), 2);
+const radiusOf = (tv, lead) => tv !== null && tv !== 255 ? 1.35 + 1.25 * (1 - tv / 200)
+                             : lead === null ? 1.73 : 1.05 + 2.18 * Math.max(0, Math.min(1, (lead - 1) / 33));
+const hueOf = (p, K) => new THREE.Color().setHSL(p / K, 0.62, 0.52, THREE.SRGBColorSpace);
+const cssOf = c => c.getStyle();           // sRGB, for the labels and the tooltip
+function mixGrey(col, gl) {          // the colour, pulled towards GREY as the lead falls (in sRGB, as the visualizer)
+  if (gl >= 1) return col;
+  const c = new THREE.Color(col).convertLinearToSRGB(), g = GREY / 255;
+  return new THREE.Color(g + (c.r - g) * gl, g + (c.g - g) * gl, g + (c.b - g) * gl).convertSRGBToLinear();
+}
+
+// ── state ────────────────────────────────────────────────────────────────────
+const S = { runId: DEFAULT_RUN, K: DEFAULT_K, minLoad: 0, t: 0, links: "hover", colour: "cluster", iso: null, hover: null };
+let M = null, CONTACTS = null, ORDER = null, GHOST = {};   // manifest, contacts, figure order, ghost geometries
+let D = null;                                              // the run on screen (loadRun)
+let LAYERS = [];                                           // one per cluster in figure order (build)
+let LINKS = null, HILITE = [];                             // the lines between copies; the hover rings
+const cache = new Map();
+
+// ── three.js scene ───────────────────────────────────────────────────────────
+const renderer = new THREE.WebGLRenderer({ antialias: true });
+renderer.setPixelRatio(Math.min(2, window.devicePixelRatio || 1));
+renderer.setClearColor(0xffffff, 1);
+$("view").appendChild(renderer.domElement);
+const scene = new THREE.Scene();
+const camera = new THREE.PerspectiveCamera(32, 1, 1, 5000);
+camera.up.set(0, 0, 1);                                    // z is up: superior
+scene.add(new THREE.AmbientLight(0xffffff, 0.9));
+const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewer, as the glass brain is lit
+scene.add(headlight);
+const CAM = { az: 25, el: 22, dist: 430, target: new THREE.Vector3(0, -15, 15) };
+function placeCamera() {
+  const a = CAM.az * Math.PI / 180, e = CAM.el * Math.PI / 180;
+  const dist = CAM.dist * (1 + 3 * S.t);                   // the camera backs off as the stack grows
+  camera.position.set(CAM.target.x - dist * Math.cos(e) * Math.cos(a),
+                      CAM.target.y + dist * Math.cos(e) * Math.sin(a),
+                      CAM.target.z + dist * Math.sin(e));
+  camera.lookAt(CAM.target);
+  headlight.position.copy(camera.position);
+}
+function resize() {
+  const w = innerWidth, h = innerHeight, pad = w > 520 ? 300 : 0;   // room for the panel on the left
+  renderer.setSize(w, h);
+  camera.aspect = (w + pad) / h;
+  camera.setViewOffset(w + pad, h, 0, 0, w, h);
+  camera.updateProjectionMatrix();
+}
+window.addEventListener("resize", resize);
+resize(); placeCamera();
+
+const SPHERE = new THREE.SphereGeometry(1, 18, 12);
+const ringMat = new THREE.MeshBasicMaterial({ color: 0x202020, wireframe: true, transparent: true, opacity: 0.9 });
+for (let k = 0; k < 16; k++) {                             // the hover rings, one per copy of the hovered contact
+  const h = new THREE.Mesh(SPHERE, ringMat); h.visible = false; h.renderOrder = 4; scene.add(h); HILITE.push(h);
+}
+
+// ── data ─────────────────────────────────────────────────────────────────────
+async function loadGhost(h) {
+  const buf = await fetchBin(FSAVG + `meshes/fsaverage_${h}.ghost.bin`);
+  const [nv, nt] = new Uint32Array(buf, 0, 2);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, 8, nv * 3), 3));
+  g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, 8 + nv * 12, nt * 3), 1));
+  g.computeVertexNormals();
+  return g;
+}
+function figureOrder(runId, k, ids) {      // the order the clusters were matched into, as the visualizer
+  const o = ORDER && ORDER.runs[runId] && ORDER.runs[runId][String(k)];
+  if (!o) return ids;
+  const have = new Set(ids), out = o.filter(c => have.has(c));
+  for (const c of ids) if (!out.includes(c)) out.push(c);
+  return out;
+}
+const runOf = id => M.runs.find(r => r.id === id);
+async function once(key, f) { if (!cache.has(key)) cache.set(key, f()); return cache.get(key); }
+
+// everything the page needs for one run at one K: labels per contact, the full loadings G(i, j) where the
+// run has them, the typicality row, the clusters in figure order
+async function loadRun(runId, K) {
+  const r = runOf(runId), base = `${BUNDLE}${r.dir}/`, sw = r.sweep || {};
+  const published = Number(K) === Number(r.k);
+  const labels = published ? CONTACTS.runs[runId]
+               : (await once(runId + "|labels", () => fetchJSON(base + sw.labels)))[String(K)];
+  let G = null;
+  try {
+    const meta = await once(runId + "|cen", () => fetchJSON(CENTROIDS + runId + ".json"));
+    if (meta && meta.w_file && sw.rows) {
+      const W = await once(runId + "|w", async () => new Uint16Array(await fetchBin(CENTROIDS + meta.w_file)));
+      const rows = await once(runId + "|rows", async () => new Uint16Array(await fetchBin(base + sw.rows)));
+      const off = meta.w_offsets[String(K)], sc = meta.w_scale, k = Number(K);
+      if (off !== undefined) G = (i, j) => { const row = rows[i]; return row === 65535 ? null : W[off + row * k + j] * sc; };
+    }
+  } catch (e) { G = null; }
+  let typ = null;
+  if (sw.typicality) {
+    const all = await once(runId + "|typ", async () => new Uint8Array(await fetchBin(base + sw.typicality)));
+    const ri = (sw.typicality_rows || []).indexOf(published ? "published" : String(K)), n = CONTACTS.xyz.length;
+    if (ri >= 0) typ = all.subarray(ri * n, (ri + 1) * n);
+  }
+  const ids = [...new Set((labels || []).flatMap(L => Array.isArray(L) ? L : []))].sort((a, b) => a - b);
+  return { run: r, K: Number(K), labels, G, typ, order: figureOrder(runId, K, ids) };
+}
+
+// ── membership: which contacts sit in which layer ────────────────────────────
+// with the full loadings a contact belongs to every cluster its loading reaches - the minimum, at least
+// chance 1/K - so it can sit in several layers; a hard partition gives one layer per contact
+function members() {
+  const K = D.order.length, floor = Math.max(S.minLoad, 1 / Math.max(2, D.K));
+  const layers = D.order.map(() => []), byContact = new Map();
+  for (const i of (CONTACTS.cohorts[D.run.cohort_id] || [])) {
+    const L = D.labels && D.labels[i];
+    if (!Array.isArray(L) || !L.length) continue;
+    const hits = [];
+    if (D.G) {
+      D.order.forEach((c, p) => { const g = D.G(i, c); if (g != null && g > 0 && g >= floor) hits.push({ p, g }); });
+    } else {
+      for (const c of L) { const p = D.order.indexOf(c); if (p >= 0) hits.push({ p, g: null }); }
+    }
+    if (!hits.length) continue;
+    hits.sort((a, b) => (b.g || 0) - (a.g || 0));
+    hits.forEach((h, rank) => { h.rank = rank; h.i = i; layers[h.p].push(h); });
+    byContact.set(i, hits);
+  }
+  return { layers, byContact, K };
+}
+
+// ── the layers ───────────────────────────────────────────────────────────────
+const patientIndex = () => new Map([...new Set(CONTACTS.patient)].sort().map((p, i) => [p, i]));
+const patientColour = (pid, idx) => new THREE.Color().setHSL(((idx.get(pid) * 137.508) % 360) / 360, 0.66, 0.56, THREE.SRGBColorSpace);
+function clearLayers() {
+  for (const L of LAYERS) { scene.remove(L.group); L.ghostMat.dispose(); for (const m of L.meshes) { m.dispose(); m.material.dispose(); } }
+  LAYERS = [];
+  if (LINKS) { scene.remove(LINKS); LINKS.geometry.dispose(); LINKS = null; }
+  for (const h of HILITE) h.visible = false;
+  $("labels").innerHTML = "";
+}
+function build() {
+  clearLayers();
+  S.hover = null; $("tip").style.display = "none";
+  const { layers, byContact, K } = members();
+  D.byContact = byContact;
+  const idx = patientIndex(), tmp = new THREE.Object3D();
+  layers.forEach((hits, p) => {
+    const group = new THREE.Group();
+    const hue = hueOf(p, K);
+    // the ghost: both hemispheres, bone, faint; its opacity follows the separation (animate)
+    const ghostMat = new THREE.MeshPhongMaterial({ color: 0xcdc6be, transparent: true, opacity: 0.03, depthWrite: false, shininess: 40 });
+    const ghostL = new THREE.Mesh(GHOST.lh, ghostMat), ghostR = new THREE.Mesh(GHOST.rh, ghostMat);
+    ghostL.renderOrder = ghostR.renderOrder = 0;
+    group.add(ghostL, ghostR);
+    // the contacts: solid where the lead is clear, faint (one translucent mesh) where it is not
+    const solid = hits.filter(h => h.g === null || leadOf(h.g, D.K) >= LEAD_GREY);
+    const faint = hits.filter(h => h.g !== null && leadOf(h.g, D.K) < LEAD_GREY);
+    const meshes = [];
+    for (const [list, mat, order] of [[solid, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), 1],
+                                       [faint, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333, transparent: true, opacity: 0.45, depthWrite: false }), 2]]) {
+      if (!list.length) continue;
+      const im = new THREE.InstancedMesh(SPHERE, mat, list.length);
+      im.renderOrder = order;
+      im.userData.hits = list; im.userData.faint = list === faint;
+      list.forEach((h, n) => {
+        const lead = h.g === null ? null : leadOf(h.g, D.K), gl = lead === null ? 1 : glOf(lead);
+        const tv = D.typ ? D.typ[h.i] : null;
+        // the copies of one contact coincide at rest: the strongest is the largest, so it is the one seen
+        const r = radiusOf(tv, lead) * (1 - 0.06 * h.rank);
+        const [x, y, z] = CONTACTS.xyz[h.i];
+        tmp.position.set(x, y, z); tmp.scale.setScalar(r); tmp.updateMatrix();
+        im.setMatrixAt(n, tmp.matrix);
+        const base = S.colour === "patient" ? patientColour(CONTACTS.patient[h.i], idx) : hue;
+        im.setColorAt(n, mixGrey(base, gl));
+      });
+      im.instanceMatrix.needsUpdate = true; im.instanceColor.needsUpdate = true;
+      group.add(im); meshes.push(im);
+    }
+    scene.add(group);
+    // the label: cluster, members, the patient holding most of them (a star when over half)
+    const pat = {};
+    for (const h of hits) pat[CONTACTS.patient[h.i]] = (pat[CONTACTS.patient[h.i]] || 0) + 1;
+    const top = Object.entries(pat).sort((a, b) => b[1] - a[1])[0];
+    const share = top ? Math.round(100 * top[1] / hits.length) : 0;
+    const lab = document.createElement("div");
+    lab.className = "lab"; lab.style.borderRightColor = cssOf(hue); lab.style.opacity = "0";
+    lab.innerHTML = `<b>#${p + 1}</b> <span>cluster ${esc(D.order[p])} · ${hits.length} contacts` +
+      (top ? ` · ${esc(top[0])} ${share}%${share > 50 ? " <i>★</i>" : ""}` : "") + "</span>";
+    lab.title = "click: this layer alone (esc: all)";
+    lab.onclick = () => { S.iso = S.iso === p ? null : p; applyIso(); };
+    $("labels").appendChild(lab);
+    LAYERS.push({ p, group, ghostMat, meshes, lab, n: hits.length, hue });
+  });
+  // the lines between the copies of a contact that sits in several layers (positions follow the separation)
+  const segs = [];
+  for (const hits of byContact.values()) for (let k = 1; k < hits.length; k++) segs.push([hits[k - 1], hits[k]]);
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(new Float32Array(segs.length * 6), 3));
+  geo.userData.segs = segs;
+  LINKS = new THREE.LineSegments(geo, new THREE.LineBasicMaterial({ color: 0x555555, transparent: true, opacity: 0.35 }));
+  LINKS.renderOrder = 3;
+  scene.add(LINKS);
+  applyIso();
+  note();
+  placeLayers();
+}
+const layerZ = p => ((LAYERS.length - 1) / 2 - p) * SPACING * S.t;   // the stack grows from its middle, #1 on top
+function placeLayers() {
+  if (!LINKS) return;
+  for (const L of LAYERS) {
+    L.group.position.z = layerZ(L.p);
+    const iso = S.iso === null || S.iso === L.p;
+    L.ghostMat.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
+  }
+  // the links: every pair of consecutive copies, or the hovered contact's only
+  const segs = LINKS.geometry.userData.segs, pos = LINKS.geometry.attributes.position.array;
+  let n = 0;
+  if (S.links !== "none") {
+    for (const [a, b] of segs) {
+      if (S.links === "hover" && a.i !== S.hover) continue;
+      const [x, y, z] = CONTACTS.xyz[a.i];
+      pos[n++] = x; pos[n++] = y; pos[n++] = z + layerZ(a.p);
+      pos[n++] = x; pos[n++] = y; pos[n++] = z + layerZ(b.p);
+    }
+  }
+  LINKS.geometry.setDrawRange(0, n / 3);
+  LINKS.geometry.attributes.position.needsUpdate = true;
+  // the hover rings sit on every copy of the hovered contact
+  const hits = S.hover !== null && D.byContact.get(S.hover) || [];
+  HILITE.forEach((h, k) => {
+    const hit = hits[k];
+    h.visible = !!hit;
+    if (hit) {
+      const [x, y, z] = CONTACTS.xyz[hit.i];
+      const lead = hit.g === null ? null : leadOf(hit.g, D.K);
+      h.position.set(x, y, z + layerZ(hit.p));
+      h.scale.setScalar(radiusOf(D.typ ? D.typ[hit.i] : null, lead) * 1.7);
+    }
+  });
+}
+function applyIso() {
+  for (const L of LAYERS) {
+    const on = S.iso === null || S.iso === L.p;
+    for (const im of L.meshes) {
+      const m = im.material, faint = im.userData.faint;
+      m.transparent = !on || faint; m.opacity = on ? (faint ? 0.45 : 1) : (faint ? 0.08 : 0.15);
+      m.depthWrite = on && !faint; m.needsUpdate = true;
+    }
+    L.lab.classList.toggle("dim", !on);
+  }
+  placeLayers();
+}
+function note() {
+  const n = D.byContact.size, copies = [...D.byContact.values()].reduce((s, h) => s + h.length, 0);
+  $("note").innerHTML = `${n} contacts drawn, ${copies} memberships${D.G ? "" : " (hard partition: one layer per contact)"}. ` +
+    `A contact belongs to every cluster its loading reaches (the minimum, at least chance 1/K). Colour = how clearly it belongs ` +
+    `(its loading's lead; faint below ${LEAD_GREY}); size = how typical it is of the cluster. Pull the layers apart to see the shared ones.`;
+}
+
+// ── the frame: camera, labels, ghosts ────────────────────────────────────────
+const v3 = new THREE.Vector3();
+function frame() {
+  placeCamera();
+  const w = innerWidth, h = innerHeight, show = Math.max(0, Math.min(1, (S.t - TOUCH_T) / 0.2));
+  const left = Math.cos(CAM.az * Math.PI / 180) >= 0;       // the labels sit on the side facing the camera
+  for (const L of LAYERS) {
+    v3.set(left ? -76 : 76, -15, 10 + layerZ(L.p)).project(camera);   // beside the brain, at the layer's height
+    L.lab.style.left = `${(v3.x + 1) / 2 * w}px`; L.lab.style.top = `${(1 - v3.y) / 2 * h}px`;
+    L.lab.style.transform = left ? "translate(-100%, -50%)" : "translate(0, -50%)";
+    L.lab.style.opacity = show * (S.iso === null || S.iso === L.p ? 1 : 0.4);
+    L.lab.style.pointerEvents = show > 0.5 ? "auto" : "none";
+  }
+  renderer.render(scene, camera);
+  requestAnimationFrame(frame);
+}
+
+// ── interaction ──────────────────────────────────────────────────────────────
+const cv = renderer.domElement;
+let drag = null;
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointermove", e => {
+  if (drag) {
+    CAM.az -= (e.clientX - drag.x) * 0.4; CAM.el = Math.max(4, Math.min(72, CAM.el + (e.clientY - drag.y) * 0.4));
+    drag.x = e.clientX; drag.y = e.clientY; drag.moved = true;
+    return;
+  }
+  hover(e);
+});
+cv.addEventListener("pointerup", e => { drag = null; cv.releasePointerCapture(e.pointerId); });
+cv.addEventListener("wheel", e => {
+  e.preventDefault();
+  if (e.ctrlKey || e.metaKey) { CAM.dist = Math.max(120, Math.min(2500, CAM.dist * (e.deltaY > 0 ? 1.1 : 1 / 1.1))); return; }
+  setT(S.t + (e.deltaY > 0 ? 1 : -1) * 0.04);
+}, { passive: false });
+window.addEventListener("keydown", e => {
+  if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
+  if (e.key === "+" || e.key === "=") CAM.dist = Math.max(120, CAM.dist / 1.15);
+  else if (e.key === "-") CAM.dist = Math.min(2500, CAM.dist * 1.15);
+  else if (e.key === "Escape") { S.iso = null; applyIso(); }
+  else if (e.key === "0") setT(0);
+  else if (e.key === "1") setT(1);
+});
+function setT(t) {
+  S.t = Math.max(0, Math.min(1, t));
+  $("t").value = S.t; $("tVal").textContent = `${Math.round(S.t * 100)}%`;
+  placeLayers();
+}
+const ray = new THREE.Raycaster(), mouse = new THREE.Vector2();
+function hover(e) {
+  mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
+  ray.setFromCamera(mouse, camera);
+  const meshes = LAYERS.flatMap(L => L.meshes), hit = ray.intersectObjects(meshes, false)[0];
+  const i = hit ? hit.object.userData.hits[hit.instanceId].i : null;
+  if (i !== S.hover) { S.hover = i; placeLayers(); }
+  const tip = $("tip");
+  if (i === null) { tip.style.display = "none"; return; }
+  const hits = D.byContact.get(i) || [];
+  const dk = CONTACTS.dk && CONTACTS.dk[i] >= 0 ? CONTACTS.dk_regions[CONTACTS.dk[i]] : "no cortical label";
+  const tv = D.typ ? D.typ[i] : null;
+  tip.innerHTML = `<b>${esc(CONTACTS.patient[i])}</b> · ${esc(CONTACTS.hemi[i])} · ${esc(dk)}` +
+    (tv !== null && tv !== 255 ? ` · typicality rank ${Math.round(100 * (1 - tv / 200))}%` : "") +
+    hits.map(h => `<div class="row"><span class="sw" style="background:${cssOf(LAYERS[h.p].hue)}"></span>#${h.p + 1}` +
+      (h.g === null ? "" : ` · loading ${h.g.toFixed(2)} · lead ${Math.min(99, leadOf(h.g, D.K)).toFixed(1)}`) + "</div>").join("");
+  tip.style.display = "block";
+  tip.style.left = `${Math.min(innerWidth - 330, e.clientX + 14)}px`; tip.style.top = `${e.clientY + 14}px`;
+}
+
+// ── the panel ────────────────────────────────────────────────────────────────
+function panel() {
+  const sel = $("run");
+  sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(r.track_label || r.id)}</option>`).join("");
+  sel.value = S.runId;
+  sel.onchange = () => { S.runId = sel.value; const r = runOf(S.runId); if (!(r.sweep && r.sweep.ks || [r.k]).includes(S.K)) S.K = r.k; S.iso = null; go(); };
+  $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };
+  $("t").oninput = e => setT(Number(e.target.value));
+  for (const [id, key] of [["links", "links"], ["colour", "colour"]])
+    $(id).querySelectorAll("button").forEach(b => b.onclick = () => {
+      S[key] = b.dataset.v; $(id).querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
+      if (key === "colour") build(); else placeLayers();
+    });
+}
+function kButtons() {
+  const r = runOf(S.runId), ks = (r.sweep && r.sweep.ks) || [r.k];
+  $("ks").innerHTML = ks.map(k => `<button data-k="${k}"${k === S.K ? ' class="on"' : ""}>${k}${k === r.k ? " ★" : ""}</button>`).join("");
+  $("ks").querySelectorAll("button").forEach(b => b.onclick = () => { S.K = Number(b.dataset.k); S.iso = null; go(); });
+}
+async function go() {
+  $("status").textContent = "Loading the run…"; $("status").classList.remove("gone");
+  try {
+    D = await loadRun(S.runId, S.K);
+    kButtons();
+    build();
+    history.replaceState(null, "", `#${S.runId}|${S.K}`);
+  } catch (e) { console.error(e); $("status").textContent = "Could not load the run: " + e; return; }
+  $("status").classList.add("gone");
+}
+async function boot() {
+  const want = decodeURIComponent(location.hash.replace(/^#/, "")).split("|");
+  [M, CONTACTS, ORDER, GHOST.lh, GHOST.rh] = await Promise.all([
+    fetchJSON(BUNDLE + "manifest.json"), fetchJSON(BUNDLE + "contacts.json"),
+    fetchJSON(ORDER_JSON).catch(() => null), loadGhost("lh"), loadGhost("rh")]);
+  if (want[0] && runOf(want[0])) { S.runId = want[0]; if (want[1]) S.K = Number(want[1]) || runOf(want[0]).k; }
+  panel();
+  await go();
+  frame();
+}
+boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
+window.EXPLODED = { S, CAM, camera, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
+</script>
+</body>
+</html>

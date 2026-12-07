@@ -4017,6 +4017,7 @@ function wireUI() {
 const U2_MIN_LOAD_MS = 2000;
 let U2_HOLD = false, U2_HIDE_PENDING = false;   // boot(): the splash is up; a hide was asked for meanwhile
 const UI2 = { on:false, mode:"single", sel:new Set(), gridBy:"clusters",
+              typMax:1, sizeOn:true, loadOn:true,   // the Mahalanobis share kept; size = typicality, colour = loading (2026-12-07)
               busy:false, gridOpen:false, seq:0, report:false,
               samp:null,            // {cid, runId, by, scale}: the electrodes under the grid
               cenPos:new Map() };   // cluster -> where its overlay card was dragged
@@ -4056,8 +4057,8 @@ const u2Rows  = c => (RUN && RUN.cluster_sizes && RUN.cluster_sizes[String(c)]) 
 // composition of those dots. Counted over localised contacts, which is fewer than the
 // run's rows: the tooltips carry both.
 const u2TallyCache = new Map();
-function u2TallyOf(key, lab, load, cohortId, rel, G, K) {
-  const ck = `${key}|${state.minLoad}|${rel ? "r" : "-"}|${G ? "g" : "a"}`;
+function u2TallyOf(key, lab, load, cohortId, rel, G, K, typ) {
+  const ck = `${key}|${state.minLoad}|${UI2.typMax}|${rel ? "r" : "-"}|${G ? "g" : "a"}`;
   if (u2TallyCache.has(ck)) return u2TallyCache.get(ck);
   const n = {}, pat = {}, rl = {};
   // GRADED MEMBERSHIP (2026-12-03): with the full loadings G(i, j) a contact counts in every cluster its
@@ -4068,6 +4069,7 @@ function u2TallyOf(key, lab, load, cohortId, rel, G, K) {
     for (const i of (CONTACTS.cohorts[cohortId] || [])) {
       const L = lab[i];
       if (!Array.isArray(L) || !L.length) continue;
+      if (!u2TypKeep(typ, i)) continue;                 // the Mahalanobis slider (2026-12-07)
       let M;
       if (G) {
         M = [];
@@ -4096,7 +4098,7 @@ function u2TallyOf(key, lab, load, cohortId, rel, G, K) {
 const relForK = () => (RUN0 && CONTACTS && CONTACTS.reliability && Number(KSEL) === Number(RUN0.k))
   ? (CONTACTS.reliability[RUN0.id] || null) : null;
 const u2Now   = () => u2TallyOf(`${RUN0 ? RUN0.id : "?"}|${KSEL}`, labelsForK(), loadingsForK(),
-                                RUN ? RUN.cohort_id : "", relForK(), u2Gfull(), Number(KSEL));
+                                RUN ? RUN.cohort_id : "", relForK(), u2Gfull(), Number(KSEL), typForK());
 // THE FULL LOADINGS of the run on screen at K: (contact i, cluster j) -> loading, from the centroid
 // bundle's w.bin (the run's rows) through rows.bin (contact -> row); null for a hard partition, or
 // until the centroid bundle has landed (loadCentroids redraws when it does)
@@ -4316,7 +4318,11 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ, G) {
       gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);   // light grey below a lead of 6
       bin = u2BinOf(lead);                                                 // and see-through, by the lead's bin
     }
-    r = u2SizeOf(typ ? typ[i] : null, tscale, r);          // size = typicality where the run has it
+    if (!u2TypKeep(typ, i)) continue;                      // the Mahalanobis slider (2026-12-07)
+    // the encodings (2026-12-07, Lora: "a button on/off for the sizing and for the colour/transparency, so I
+    // can look at one or the other"): size = typicality where the run has it; colour and transparency = loading
+    r = UI2.sizeOn ? u2SizeOf(typ ? typ[i] : null, tscale, r) : 1.73;
+    if (!UI2.loadOn) { gl = 1; bin = U2_BINS.length - 1; }
     // the wedges: the clusters' colours - one colour by patient or by DK region - greyed by the top loading's lead
     const grey = c => gl < 1 ? [Math.round(U2_GREY + (c[0] - U2_GREY) * gl), Math.round(U2_GREY + (c[1] - U2_GREY) * gl),
                                 Math.round(U2_GREY + (c[2] - U2_GREY) * gl)] : c;
@@ -4376,6 +4382,24 @@ function u2TypRow(typ, name) {
 }
 const typForK = () => (RUN && SWEEP) ? u2TypRow(SWEEP.typ, Number(KSEL) === Number(RUN0.k) ? "published" : String(KSEL)) : null;
 const U2_TYP_SCALE = () => (SWEEP && SWEEP.typ && SWEEP.typ.scale) || 200;
+// THE MAHALANOBIS SLIDER (2026-12-07, Lora: "a Mahalanobis slider, same as the loading one"): keep the contacts
+// within the given share of their cluster by the typicality rank - the diagonal Mahalanobis distance to the
+// centroid (each feature over the cluster's own SD), ranked within the cluster, 0 = closest. Contacts the run
+// has no rank for stay. Applied to what is drawn and to what the chips count; the centroid stays by loading.
+function u2TypKeep(typ, i) {
+  if (!typ || UI2.typMax >= 1) return true;
+  const tv = typ[i];
+  return tv === 255 || tv === undefined || tv / U2_TYP_SCALE() <= UI2.typMax;
+}
+function u2TypNote() {
+  const n = $("u2typnote"), s = $("u2typMax");
+  if (!n || !s) return;
+  const has = !!typForK();
+  s.disabled = !has;
+  n.textContent = !has ? "no typicality rank for this run at this K"
+    : UI2.typMax >= 1 ? "every contact; lower it to keep only the share of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster)"
+    : `the ${Math.round(UI2.typMax * 100)}% of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster); the rest is neither drawn nor counted`;
+}
 function u2SizeOf(tv, scale, fallback) {   // the size in mm: typicality where the run has it, else the lead ramp
   if (tv === undefined || tv === null || tv === 255) return fallback;
   return 1.35 + 1.25 * (1 - tv / scale);
@@ -4499,6 +4523,16 @@ function u2Build() {
       <div id="u2reps" class="u2chips"></div>
     </div>
     <div class="u2g" id="u2loadwrap"><div class="u2t">Minimum loading</div></div>
+    <div class="u2g" id="u2typwrap"><div class="u2t">Mahalanobis <span class="u2sub">share of each cluster kept</span></div>
+      <div class="row"><label>keep</label><span class="rwrap"><input type="range" id="u2typMax" min="0" max="100" step="5" value="100"></span><span class="val" id="u2typVal">100%</span></div>
+      <div class="cohort" id="u2typnote">—</div>
+    </div>
+    <div class="u2g"><div class="u2t">Encodings <span class="u2sub">switch one off to read the other</span></div>
+      <div class="segs" id="u2enc">
+        <button type="button" data-e="size" class="on" title="the closest to the cluster's centroid are the largest (typicality rank)">size = typicality</button>
+        <button type="button" data-e="load" class="on" title="below a lead of 6 a contact fades to grey and turns see-through">colour = loading</button>
+      </div>
+    </div>
     <div class="u2g" id="u2btns"></div>`;
   // MOVED, not rebuilt: these carry the handlers wireUI() bound to them, and the K
   // buttons carry their own display toggling.
@@ -4827,6 +4861,7 @@ function u2Note() {
 }
 
 function u2Sync() {
+  u2TypNote();
   document.body.dataset.u2mode = UI2.mode;      // the centroid's place is a CSS matter
   u2Runs(); u2Chips(); u2Note(); u2Reps(); u2SyncColour();   // the DK legend follows the run and K
   $("u2gridby").style.display = UI2.mode === "grid" ? "" : "none";
@@ -5006,7 +5041,7 @@ async function u2Snap(p, box, w) {
                  : await captureView(az, el, w, true);
   u2DropElec();
   // counted the same way as the chips: the contacts this panel actually drew
-  const T = u2TallyOf(`${p.runId}|${p.k}`, D.lab, D.load, D.cohort, null, D.G, p.k);
+  const T = u2TallyOf(`${p.runId}|${p.k}`, D.lab, D.load, D.cohort, null, D.G, p.k, D.typ);
   const one = want.size === 1;
   return { im, cid, n: [...want].reduce((s, c) => s + (T.n[c] || 0), 0), many: one ? 0 : want.size,
            rows: one ? (D.sizes || {})[String(cid)] : undefined, dom: one ? u2Dom(T.pat[cid]) : null };
@@ -5177,6 +5212,11 @@ const U2_TOUR = [
         + "components, so the green mark, 1/K, is chance. A contact belongs to every cluster its loading reaches: "
         + "the slider's minimum, at least chance. The chip counts and the grey K in the matrix follow it. Hard "
         + "partitions (k-means, Ward) have no loadings: one cluster per contact." },
+  { el: "#u2typwrap", title: "Mahalanobis",
+    text: "Keeps the share of each cluster closest to its centroid, by the rank of the diagonal Mahalanobis "
+        + "distance (every feature over the cluster's own SD). 100% keeps all; what is cut is neither drawn nor "
+        + "counted. The Encodings buttons switch the size (typicality) and the colour and transparency (loading) "
+        + "off one at a time, to read one without the other." },
   { el: "#u2colour", title: "Contact colour", do: tourColour,
     text: "By patient gives every patient a hue, to see when a cluster is one patient's strip. By DK region "
         + "colours each contact by its Desikan-Killiany region, the largest-weight cortical label of its "
@@ -6076,6 +6116,16 @@ async function ui2Init() {
     try { await exportReport(); } finally { UI2.report = false; }
     u2Sync(); updateElectrodes();
   };
+  $("u2typMax").oninput = e => {
+    UI2.typMax = Number(e.target.value) / 100;
+    $("u2typVal").textContent = `${e.target.value}%`;
+    u2TallyCache.clear(); updateElectrodes(); u2Chips(); u2SyncColour(); u2TypNote();
+  };
+  $("u2enc").querySelectorAll("button").forEach(b => b.onclick = () => {
+    const key = b.dataset.e === "size" ? "sizeOn" : "loadOn";
+    UI2[key] = !UI2[key]; b.classList.toggle("on", UI2[key]);
+    updateElectrodes();
+  });
   window.addEventListener("keydown", u2Keys);
   if (u2Phone()) { u2Fold(); void $("controls").offsetHeight; }   // committed before the reveal
   u2Sync();

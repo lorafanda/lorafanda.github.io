@@ -1218,7 +1218,7 @@ function updateElectrodes() {
       // these radii - two contacts one step apart differ by a fraction of a millimetre on screen.
       gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);
       if (gl < 1) {
-        const GREY = 205;
+        const GREY = 230;   // light, as the compare layer's U2_GREY (2026-12-07)
         colr = [Math.round(GREY + (colr[0] - GREY) * gl),
                 Math.round(GREY + (colr[1] - GREY) * gl),
                 Math.round(GREY + (colr[2] - GREY) * gl)];

@@ -1978,7 +1978,7 @@ function updateElectrodes() {
       // these radii - two contacts one step apart differ by a fraction of a millimetre on screen.
       gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);
       if (gl < 1) {
-        const GREY = 205;
+        const GREY = 230;   // light, as the compare layer's U2_GREY (2026-12-07)
         colr = [Math.round(GREY + (colr[0] - GREY) * gl),
                 Math.round(GREY + (colr[1] - GREY) * gl),
                 Math.round(GREY + (colr[2] - GREY) * gl)];
@@ -4241,6 +4241,25 @@ const u2CSS = c => `rgb(${c[0]},${c[1]},${c[2]})`;
 // loading among them, the strongest first from the top. The sphere is U2_SEG meridians x U2_RING rings;
 // vertices are shared inside a wedge and split at its edges, so the colour boundary is crisp and the
 // shading smooth. A contact in one cluster is the same sphere in one colour.
+// WEAK CONTACTS RECEDE (2026-12-07, Lora: "make the grey similar to the fsaverage brain's rendered colour, so
+// it seems less significant"). No base colour can do that alone: the shader darkens a sphere towards its rim
+// whatever the base. So the contacts go in four meshes by the lead of their top loading, each with its own
+// opacity - Niivue's alpha is per mesh - and the weak ones blend into the glass and take its tone. The meshes
+// are added weakest first, so the paint order holds across them too. The grey itself is light, U2_GREY.
+const U2_GREY = 230, U2_BINS = [[2, 0.3], [4, 0.5], [6, 0.75], [Infinity, 0.999]];   // [lead below, opacity]
+const u2BinOf = lead => U2_BINS.findIndex(b => lead < b[0]);
+let U2_ELEC = [];                      // the contact meshes on the scene; the page's elecMesh is their last
+function u2DropElec() {                // every contact mesh off the scene (Niivue removes by identity)
+  for (const m of U2_ELEC) if (nv.meshes.includes(m)) { try { nv.removeMesh(m); } catch (e) {} }
+  U2_ELEC = [];
+  if (elecMesh && nv.meshes.includes(elecMesh)) { try { nv.removeMesh(elecMesh); } catch (e) {} }
+  elecMesh = null;
+}
+function u2AddElec(ms) {               // the meshes u2Mesh built, weakest first
+  if (!ms) return;
+  for (const m of ms) nv.addMesh(m);
+  U2_ELEC = ms; elecMesh = ms[ms.length - 1];
+}
 const U2_SEG = 24, U2_RING = 6;
 const U2_UNIT = (() => {            // the unit sphere's ring points, [ring t - 1][meridian s] -> [x, y, z]
   const P = [];
@@ -4297,18 +4316,19 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ, G) {
       hit = L.filter(c => want.has(c)).map(c => [c, 1]);
       if (!hit.length) continue;
     }
-    let w = 1, r = 1.73, gl = 1;
+    let w = 1, r = 1.73, gl = 1, bin = U2_BINS.length - 1;
     if (lv !== null) {
       // the lead over the rest (2026-12-03, the rule of updateElectrodes): 1 at chance, grey below 6, full size at 34
       const lead = lv >= 1 ? 1e9 : lv * (Kn - 1) / (1 - lv);
       w = Math.max(0, Math.min(1, (lead - 1) / (34 - 1)));
       r = 1.05 + 2.18 * w;
       gl = Math.pow(Math.max(0, Math.min(1, (lead - 1) / (6 - 1))), 2);   // light grey below a lead of 6
+      bin = u2BinOf(lead);                                                 // and see-through, by the lead's bin
     }
     r = u2SizeOf(typ ? typ[i] : null, tscale, r);          // size = typicality where the run has it
     // the wedges: the clusters' colours - one colour by patient or by DK region - greyed by the top loading's lead
-    const grey = c => gl < 1 ? [Math.round(205 + (c[0] - 205) * gl), Math.round(205 + (c[1] - 205) * gl),
-                                Math.round(205 + (c[2] - 205) * gl)] : c;
+    const grey = c => gl < 1 ? [Math.round(U2_GREY + (c[0] - U2_GREY) * gl), Math.round(U2_GREY + (c[1] - U2_GREY) * gl),
+                                Math.round(U2_GREY + (c[2] - U2_GREY) * gl)] : c;
     let wedges;
     if (state.elecColour === "patient") wedges = [{ c: grey(patientRGB(CONTACTS.patient[i])), s: 1 }];
     else if (state.elecColour === "dk") wedges = [{ c: grey(dkRGB(i)), s: 1 }];
@@ -4316,32 +4336,32 @@ function u2Mesh(lab, load, want, colourOf, minLoad, cohortId, K, typ, G) {
       const tot = hit.reduce((s, h) => s + h[1], 0);
       wedges = hit.map(h => ({ c: grey(colourOf([h[0]]) || [255, 232, 64]), s: h[1] / tot }));
     }
-    items.push({ i, lv: lv === null ? 0 : lv, r, wedges });
+    items.push({ i, lv: lv === null ? 0 : lv, bin, r, wedges });
   }
   if (!items.length) return null;
   // PAINT ORDER (2026-12-03, Lora: "first plot lower loading then higher loading, so they are not overwritten
-  // by lower loading"): the mesh is drawn without writing depth (its opacity just under 1, below), so a later
-  // contact paints over an earlier one wherever they overlap - the weakest first, the strongest last, on top.
-  items.sort((a, b) => a.lv - b.lv);
-  const pts = [], tris = [], cols = [];
-  let vi = 0;
+  // by lower loading"): no mesh here writes depth (every opacity is below 1), so a later contact paints over
+  // an earlier one wherever they overlap - the weakest bin first, then by loading, the strongest last, on top.
+  items.sort((a, b) => a.bin - b.bin || a.lv - b.lv);
+  const sets = U2_BINS.map(() => ({ pts: [], tris: [], cols: [], vi: 0 }));
   for (const it of items) {
-    const [x, y, z] = CONTACTS.xyz[it.i];
+    const S = sets[it.bin], [x, y, z] = CONTACTS.xyz[it.i];
     let sa = 0, cum = 0;                              // wedge k: the meridians up to round(its cumulative share), at least one
     for (let k = 0; k < it.wedges.length; k++) {
       cum += it.wedges[k].s;
       const sb = k === it.wedges.length - 1 ? U2_SEG : Math.min(U2_SEG, Math.max(sa + 1, Math.round(cum * U2_SEG)));
       if (sb <= sa) continue;
-      vi = u2Wedge(pts, tris, cols, vi, x, y, z, it.r, sa, sb, it.wedges[k].c);
+      S.vi = u2Wedge(S.pts, S.tris, S.cols, S.vi, x, y, z, it.r, sa, sb, it.wedges[k].c);
       sa = sb;
     }
   }
   try {
-    // opacity 0.999: Niivue then blends the mesh (invisibly) and does not write its depth, so the contacts
-    // paint in the order above rather than by distance. Its mesh shader takes the alpha from the mesh, never
-    // from the vertices, so none is written per vertex (the translucency of 12-03 never rendered).
-    return new NVMesh(new Float32Array(pts), new Uint32Array(tris), "electrodes",
-                      new Uint8Array(cols), 0.999, true, nv.gl);
+    // one mesh per bin, weakest first, each at its bin's opacity: Niivue blends a mesh below 1 and does not
+    // write its depth. Its shader takes the alpha from the mesh, never from the vertices.
+    const ms = [];
+    sets.forEach((S, b) => { if (S.vi) ms.push(new NVMesh(new Float32Array(S.pts), new Uint32Array(S.tris), "electrodes",
+                                                        new Uint8Array(S.cols), U2_BINS[b][1], true, nv.gl)); });
+    return ms.length ? ms : null;
   } catch (e) { console.error("contact overlay failed:", e); return null; }
 }
 
@@ -4370,16 +4390,15 @@ function u2SizeOf(tv, scale, fallback) {   // the size in mm: typicality where t
   return 1.35 + 1.25 * (1 - tv / scale);
 }
 updateElectrodes = function () {
-  if (UI2.on && UI2.mode === "heldout") return hoElectrodes();
-  if (U2V.on) return u2vMeshes();            // the three live views: one mesh per hemisphere set
-  if (!UI2.on || UI2.report || !state.showElec) return u2SingleElectrodes();
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
+  if (UI2.on && UI2.mode === "heldout") { u2DropElec(); return hoElectrodes(); }
+  if (U2V.on) return u2vMeshes();            // the three live views: the meshes per hemisphere set
+  if (!UI2.on || UI2.report || !state.showElec) { u2DropElec(); return u2SingleElectrodes(); }
+  u2DropElec();
   const defs = u2Defs(), K = defs.length;
   const pos = new Map(defs.map((d, i) => [d.cluster, i]));
-  const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
+  u2AddElec(u2Mesh(labelsForK(), loadingsForK(), u2Want(),
                    hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K),
-                   state.minLoad, RUN.cohort_id, undefined, typForK(), u2Gfull());
-  if (m) { elecMesh = m; nv.addMesh(m); }
+                   state.minLoad, RUN.cohort_id, undefined, typForK(), u2Gfull()));
   nv.drawScene();
 };
 
@@ -4959,10 +4978,9 @@ function u2Panels() {
 // tight cluster fills its cell and a spread one shrinks — the panels would stop being
 // comparable, which is the entire point of a grid.
 async function u2Box() {
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
-  const m = u2Mesh(labelsForK(), loadingsForK(), new Set(RUN.clusters || []),
-                   () => [255, 232, 64], 0, RUN.cohort_id);
-  if (m) { elecMesh = m; nv.addMesh(m); }
+  u2DropElec();
+  u2AddElec(u2Mesh(labelsForK(), loadingsForK(), new Set(RUN.clusters || []),
+                   () => [255, 232, 64], 0, RUN.cohort_id));
   const b = await new Promise(res => {
     requestAnimationFrame(() => {
       try { nv.drawScene(); } catch (e) {}
@@ -4972,8 +4990,7 @@ async function u2Box() {
                   h: Math.min(canvasEl.height, box.h + 2 * pad) } : null);
     });
   });
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} }
-  elecMesh = null;
+  u2DropElec();
   return b;
 }
 
@@ -4991,14 +5008,12 @@ async function u2Snap(p, box, w) {
   if (!want.size) return null;
   const posOf = new Map(ids.map((c, i) => [c, i]));
   const az = nv.scene.renderAzimuth, el = nv.scene.renderElevation;
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
-  const m = u2Mesh(D.lab, D.load, want, hit => u2Hue(posOf.has(hit[0]) ? posOf.get(hit[0]) : p.pos, p.K),
-                   state.minLoad, D.cohort, p.K, D.typ, D.G);
-  if (m) { elecMesh = m; nv.addMesh(m); }
+  u2DropElec();
+  u2AddElec(u2Mesh(D.lab, D.load, want, hit => u2Hue(posOf.has(hit[0]) ? posOf.get(hit[0]) : p.pos, p.K),
+                   state.minLoad, D.cohort, p.K, D.typ, D.G));
   const im = box ? await captureRaw(az, el, w, box, true)
                  : await captureView(az, el, w, true);
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} }
-  elecMesh = null;
+  u2DropElec();
   // counted the same way as the chips: the contacts this panel actually drew
   const T = u2TallyOf(`${p.runId}|${p.k}`, D.lab, D.load, D.cohort, null, D.G, p.k);
   const one = want.size === 1;
@@ -5045,21 +5060,20 @@ function u2vSize() {
 // the contacts, as three meshes: the left hemisphere's, the right's, both - the lateral views show
 // one side's dots only, as the cluster cards do
 function u2vMeshes() {
-  for (const m of Object.values(U2V.meshes)) { try { nv.removeMesh(m); } catch (e) {} }
+  u2DropElec();
   U2V.meshes = {};
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
   if (state.showElec) {
     const defs = u2Defs(), K = defs.length, pos = new Map(defs.map((d, i) => [d.cluster, i]));
     const was = HEMI_ONLY;
     for (const h of ["lh", "rh", "both"]) {
       HEMI_ONLY = h === "both" ? null : h;
-      const m = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
-                       hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id,
-                       undefined, typForK(), u2Gfull());
-      if (m) { m.visible = false; nv.addMesh(m); U2V.meshes[h] = m; }
+      const ms = u2Mesh(labelsForK(), loadingsForK(), u2Want(),
+                        hit => u2Hue(pos.has(hit[0]) ? pos.get(hit[0]) : 0, K), state.minLoad, RUN.cohort_id,
+                        undefined, typForK(), u2Gfull());
+      if (ms) { for (const m of ms) { m.visible = false; nv.addMesh(m); } U2V.meshes[h] = ms; U2_ELEC.push(...ms); }
     }
     HEMI_ONLY = was;
-    elecMesh = U2V.meshes.both || null;        // what the page's own removal finds
+    elecMesh = U2_ELEC[U2_ELEC.length - 1] || null;   // what the page's own removal finds
   }
   U2V.dirty = true;
 }
@@ -5073,7 +5087,7 @@ function u2vRender(v) {
     const W = cv.width, H = cv.height, z = v.zoom;
     nv.canvas.width = Math.round(W * z); nv.canvas.height = Math.round(H * z);
     for (const h of ["lh", "rh"]) { const m = hemis[h] && hemis[h].mesh; if (m) m.visible = (v.hemi === "both" || h === v.hemi); }
-    for (const [h, m] of Object.entries(U2V.meshes)) m.visible = (h === v.hemi);
+    for (const [h, ms] of Object.entries(U2V.meshes)) for (const m of ms) m.visible = (h === v.hemi);
     nv.scene.renderAzimuth = v.az; nv.scene.renderElevation = v.el; nv.scene.volScaleMultiplier = 1;
     nv.drawScene();
     const ctx = cv.getContext("2d");
@@ -5107,8 +5121,8 @@ function u2vClose() {
   if (U2V.raf) cancelAnimationFrame(U2V.raf);
   U2V.raf = null; U2V.drag = null;
   $("u2views").classList.remove("on");
-  for (const m of Object.values(U2V.meshes)) { try { nv.removeMesh(m); } catch (e) {} }
-  U2V.meshes = {}; elecMesh = null;
+  u2DropElec();
+  U2V.meshes = {};
   for (const h of ["lh", "rh"]) { const m = hemis[h] && hemis[h].mesh; if (m) m.visible = true; }
   const s = U2V.size;
   if (s) { nv.scene.renderAzimuth = s.az; nv.scene.renderElevation = s.el; nv.scene.volScaleMultiplier = s.zoom; }
@@ -5164,7 +5178,7 @@ const U2_TOUR = [
     title: "The contacts",
     text: "Colour is the cluster; a contact in several clusters is a pie, one wedge per cluster, its angle that "
         + "loading's share. How strong the colour is says how decisively the contact belongs: its top loading's "
-        + "lead over the other components. Below a lead of 6 it fades to grey. "
+        + "lead over the other components. Below a lead of 6 it fades to grey and into the glass. "
         + "Size says how typical its response is of its cluster: the closest to the cluster's centroid are "
         + "the largest." },
   { el: "#u2loadwrap", title: "Minimum loading", do: tourSlider,
@@ -5689,7 +5703,7 @@ function hoInCell(n) {
 // ── the electrodes: every contact of the run, coloured by the held-out placement ──
 function hoElectrodes() {
   if (!HO.data || !CONTACTS) return u2SingleElectrodes();
-  if (elecMesh) { try { nv.removeMesh(elecMesh); } catch (e) {} elecMesh = null; }
+  u2DropElec();
   const C = HO.data.contacts, pts = [], tris = [], cols = [];
   let vi = 0;
   for (let n = 0; n < C.idx.length; n++) {
@@ -5999,7 +6013,7 @@ function u2SyncColour() {
     }
     $("u2colnote").textContent = "the cluster palette, matching the figures" + (load
       ? ` \u00b7 by the top loading's lead over the other components (the same rule at every K): `
-        + `near chance (lead < 2, grey) ${near} \u00b7 shared (2 to 6, pale) ${shared} \u00b7 clear (\u2265 6, full) ${clear}`
+        + `near chance (lead < 2, grey) ${near} \u00b7 shared (2 to 6, pale and see-through) ${shared} \u00b7 clear (\u2265 6, full) ${clear}`
       : " \u00b7 a hard partition: every contact is a full member");
   }
 }
@@ -6074,6 +6088,7 @@ async function ui2Init() {
   window.addEventListener("keydown", u2Keys);
   if (u2Phone()) { u2Fold(); void $("controls").offsetHeight; }   // committed before the reveal
   u2Sync();
+  updateElectrodes();      // the landing draw is this layer's (boot drew the page's own: no pies, no bins)
   u2LoadShare().then(() => { if (UI2.on) u2Runs(); });   // the grey K in the run cells, once the file lands
   drawCentroid();          // sizes the canvas for the view and draws the ring if needed
   document.body.classList.add("u2ready");   // the panel, the run box and the hint appear

@@ -70,15 +70,15 @@
   <div class="segs" id="colour"><button data-v="cluster" class="on">cluster</button><button data-v="patient">patient</button></div>
   <label>View</label>
   <div class="segs" id="views">
-    <button data-az="25" data-el="35" class="on">oblique</button><button data-az="0" data-el="0">left</button>
-    <button data-az="180" data-el="0">right</button><button data-az="270" data-el="88">top</button>
-    <button data-az="90" data-el="0">front</button><button data-az="270" data-el="0">back</button>
+    <button data-v="oblique" class="on">oblique</button><button data-v="left">left</button>
+    <button data-v="right">right</button><button data-v="top">top</button>
+    <button data-v="front">front</button><button data-v="back">back</button>
   </div>
   <div id="note">—</div>
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart (the brains turn as they part) · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops the separation · <b>PNG</b> saves the view</div>
+<div id="hint"><b>wheel</b> pull apart · <b>view</b> the side every brain shows, whatever the turn · <b>drag</b> rotate · <b>+ −</b> or ctrl+wheel zoom · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -276,18 +276,26 @@ function layerPosK(p, K, t) {
   return [1.15 * R * Math.cos(a), 0.85 * R * Math.sin(a), 0];
 }
 const layerPos = p => layerPosK(p, LAYERS.length, S.t);
-// each brain turns as it leaves the centre, its left side facing outward from the oval, so round the oval the
-// brains are seen from different sides (Lora, 2026-12-07: "I don't want the brain view to be the same as I
-// rotate through the brains' expansion"); the shortest turn, scaled by the separation
-function layerYawK(p, K, t) {
-  const a = Math.PI / 2 - 2 * Math.PI * p / K, r = a - Math.PI;          // -x (the left side) turned to the oval's angle
-  return Math.atan2(Math.sin(r), Math.cos(r)) * t;
+// EVERY BRAIN FACES THE CAMERA with the side the View buttons choose (Lora, 2026-12-07: "if I click left, I
+// want to see the left of the brain in every orientation and rotation; the brain must not rotate as I rotate
+// the exploded view"): the brains share one orientation, the camera's times the chosen side's, set every
+// frame, so a turn of the view turns the arrangement on the oval and never a brain
+const VIEWS = {                              // [where the viewer stands, in brain coordinates], [what is up]
+  oblique: [[-1, 0.6, 0.7], [0, 0, 1]], left: [[-1, 0, 0], [0, 0, 1]], right: [[1, 0, 0], [0, 0, 1]],
+  top: [[0, 0, 1], [0, 1, 0]], front: [[0, 1, 0], [0, 0, 1]], back: [[0, -1, 0], [0, 0, 1]],
+};
+function viewQuaternion(name) {              // brain axes -> camera axes for that viewer
+  const [d, u] = VIEWS[name], z = new THREE.Vector3(...d).normalize();
+  const x = new THREE.Vector3(...u).cross(z).normalize(), y = z.clone().cross(x);
+  return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(x, y, z)).invert();
 }
-const layerYaw = p => layerYawK(p, LAYERS.length, S.t);
-// a point of a brain in the world: the brain's turn, then its place on the oval
+let Q_VIEW = viewQuaternion("oblique");
+const RQ = new THREE.Quaternion(), _v = new THREE.Vector3();   // the brains' orientation this frame (placeLayers)
+// a point of a brain in the world: the brains' orientation, then the brain's place on the oval
 function worldOfK(xyz, p, K, t) {
-  const [x, y, z] = xyz, P = layerPosK(p, K, t), r = layerYawK(p, K, t), c = Math.cos(r), s = Math.sin(r);
-  return [P[0] + c * x - s * y, P[1] + s * x + c * y, P[2] + z];
+  const P = layerPosK(p, K, t);
+  _v.set(xyz[0], xyz[1], xyz[2]).applyQuaternion(RQ);
+  return [P[0] + _v.x, P[1] + _v.y, P[2] + _v.z];
 }
 const worldOf = (xyz, p) => worldOfK(xyz, p, LAYERS.length, S.t);
 
@@ -383,9 +391,10 @@ function build() {
 }
 function placeLayers() {
   if (!LINKS) return;
+  RQ.copy(camera.quaternion).multiply(Q_VIEW);
   for (const L of LAYERS) {
     L.group.position.set(...layerPos(L.p));
-    L.group.rotation.z = layerYaw(L.p);
+    L.group.quaternion.copy(RQ);
     const iso = S.iso === null || S.iso === L.p;
     L.ghostMat.opacity = (0.03 + 0.10 * S.t) * (iso ? 1 : 0.3);
   }
@@ -568,8 +577,9 @@ let lastFrame = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
   if (S.play) { S.play.phase += dt * 2 * Math.PI / 12; setT(0.5 - 0.5 * Math.cos(S.play.phase), true); }   // a 12 s loop, slow at both ends
-  if (MORPH) MORPH.step(now);
   placeCamera();
+  placeLayers();
+  if (MORPH) MORPH.step(now);
   placeLabels();
   renderer.render(scene, camera);
   requestAnimationFrame(frame);
@@ -581,7 +591,7 @@ function frame(now) {
 function snapshot() {
   if (!D || !D.byContact) return null;
   const K = D.order.length, out = new Map();
-  for (const [i, hits] of D.byContact) out.set(i, worldOfK(CONTACTS.xyz[i], hits[0].p, K, S.t));
+  for (const [i, hits] of D.byContact) out.set(i, layerPosK(hits[0].p, K, S.t));   // its brain's place on the oval
   return { from: out, cohort: D.run.cohort_id };
 }
 function morphFrom(prev) {
@@ -590,12 +600,12 @@ function morphFrom(prev) {
   const items = [];
   for (const L of LAYERS) for (const im of L.meshes) {
     im.visible = false;
-    const c = new THREE.Color();
+    const c = new THREE.Color(), end = layerPos(L.p);
     im.userData.hits.forEach((h, n) => {
-      const end = worldOf(CONTACTS.xyz[h.i], L.p), start = prev.from.get(h.i) || end;
+      const start = prev.from.get(h.i) || end;
       const m = new THREE.Matrix4(); im.getMatrixAt(n, m);
       im.getColorAt(n, c);
-      items.push({ start, end, r: m.elements[0], col: c.clone() });
+      items.push({ xyz: CONTACTS.xyz[h.i], start, end, r: m.elements[0], col: c.clone() });
     });
   }
   const mesh = new THREE.InstancedMesh(SPHERE, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), items.length);
@@ -609,7 +619,9 @@ function morphFrom(prev) {
     step(now) {
       const u = Math.min(1, (now - t0) / 900), e = u < 0.5 ? 2 * u * u : 1 - Math.pow(-2 * u + 2, 2) / 2;
       items.forEach((it, n) => {
-        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e, it.start[1] + (it.end[1] - it.start[1]) * e, it.start[2] + (it.end[2] - it.start[2]) * e);
+        _v.set(it.xyz[0], it.xyz[1], it.xyz[2]).applyQuaternion(RQ);
+        tmp.position.set(it.start[0] + (it.end[0] - it.start[0]) * e + _v.x, it.start[1] + (it.end[1] - it.start[1]) * e + _v.y,
+                         it.start[2] + (it.end[2] - it.start[2]) * e + _v.z);
         tmp.scale.setScalar(it.r); tmp.updateMatrix(); mesh.setMatrixAt(n, tmp.matrix);
       });
       mesh.instanceMatrix.needsUpdate = true;
@@ -728,7 +740,7 @@ function panel() {
   $("play").onclick = togglePlay;
   $("png").onclick = exportPNG;
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
-    CAM.az = Number(b.dataset.az); CAM.el = Number(b.dataset.el);
+    Q_VIEW = viewQuaternion(b.dataset.v);                   // the side every brain shows, whatever the camera does
     $("views").querySelectorAll("button").forEach(x => x.classList.toggle("on", x === b));
   });
   for (const [id, key] of [["links", "links"], ["colour", "colour"]])

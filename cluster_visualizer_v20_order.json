@@ -1,5 +1,5 @@
 {
- "generated": "2026-12-03",
+ "generated": "2026-12-07",
  "reference": "cnmf / concat_bands5 - the figures' matching reference (P2.MATCH_REF_FSET); the reference itself is ordered by cross-condition similarity, as in FIG 1",
  "paper_k": 8,
  "sweep_ks": [
@@ -1993,6 +1993,998 @@
     1,
     0
    ]
+  },
+  "hierarchical__concat_bands2__20261203_164714": {
+   "8": [
+    0,
+    6,
+    1,
+    7,
+    3,
+    5,
+    4,
+    2
+   ],
+   "9": [
+    0,
+    7,
+    5,
+    1,
+    8,
+    3,
+    4,
+    6,
+    2
+   ],
+   "10": [
+    1,
+    8,
+    9,
+    2,
+    4,
+    0,
+    6,
+    5,
+    3,
+    7
+   ],
+   "11": [
+    1,
+    9,
+    5,
+    2,
+    10,
+    0,
+    7,
+    6,
+    8,
+    3,
+    4
+   ],
+   "12": [
+    1,
+    9,
+    5,
+    2,
+    0,
+    11,
+    10,
+    7,
+    8,
+    6,
+    3,
+    4
+   ]
+  },
+  "hierarchical__concat_bands5__20261203_164703": {
+   "8": [
+    4,
+    2,
+    3,
+    7,
+    0,
+    6,
+    5,
+    1
+   ],
+   "9": [
+    5,
+    3,
+    8,
+    4,
+    2,
+    0,
+    6,
+    7,
+    1
+   ],
+   "10": [
+    5,
+    3,
+    8,
+    4,
+    0,
+    2,
+    7,
+    6,
+    1,
+    9
+   ],
+   "11": [
+    5,
+    3,
+    0,
+    4,
+    9,
+    2,
+    7,
+    6,
+    1,
+    10,
+    8
+   ],
+   "12": [
+    6,
+    4,
+    1,
+    5,
+    8,
+    10,
+    3,
+    11,
+    2,
+    7,
+    0,
+    9
+   ]
+  },
+  "hierarchical__concat_bands15__20261203_164656": {
+   "8": [
+    0,
+    5,
+    3,
+    1,
+    4,
+    2,
+    6,
+    7
+   ],
+   "9": [
+    0,
+    6,
+    3,
+    4,
+    1,
+    5,
+    7,
+    2,
+    8
+   ],
+   "10": [
+    0,
+    6,
+    1,
+    4,
+    5,
+    2,
+    3,
+    7,
+    8,
+    9
+   ],
+   "11": [
+    0,
+    6,
+    5,
+    4,
+    1,
+    7,
+    3,
+    8,
+    2,
+    9,
+    10
+   ],
+   "12": [
+    0,
+    7,
+    6,
+    5,
+    3,
+    1,
+    8,
+    4,
+    11,
+    9,
+    10,
+    2
+   ]
+  },
+  "hierarchical__concat_hfa__20261203_164718": {
+   "8": [
+    3,
+    7,
+    0,
+    5,
+    4,
+    6,
+    2,
+    1
+   ],
+   "9": [
+    3,
+    8,
+    7,
+    0,
+    5,
+    4,
+    2,
+    6,
+    1
+   ],
+   "10": [
+    3,
+    9,
+    8,
+    0,
+    6,
+    5,
+    4,
+    2,
+    1,
+    7
+   ],
+   "11": [
+    4,
+    10,
+    5,
+    0,
+    9,
+    6,
+    1,
+    3,
+    8,
+    2,
+    7
+   ],
+   "12": [
+    4,
+    10,
+    5,
+    1,
+    0,
+    9,
+    6,
+    11,
+    8,
+    3,
+    2,
+    7
+   ]
+  },
+  "hierarchical__concat_bands15z__20261203_164722": {
+   "8": [
+    0,
+    7,
+    4,
+    2,
+    5,
+    3,
+    1,
+    6
+   ],
+   "9": [
+    0,
+    7,
+    3,
+    4,
+    8,
+    5,
+    1,
+    2,
+    6
+   ],
+   "10": [
+    0,
+    8,
+    2,
+    5,
+    6,
+    9,
+    3,
+    1,
+    4,
+    7
+   ],
+   "11": [
+    1,
+    9,
+    7,
+    6,
+    3,
+    10,
+    4,
+    2,
+    8,
+    5,
+    0
+   ],
+   "12": [
+    1,
+    10,
+    7,
+    5,
+    6,
+    3,
+    11,
+    4,
+    8,
+    2,
+    9,
+    0
+   ]
+  },
+  "hierarchical__concat_bands15s__20261203_164728": {
+   "8": [
+    0,
+    5,
+    7,
+    4,
+    6,
+    2,
+    1,
+    3
+   ],
+   "9": [
+    0,
+    6,
+    3,
+    8,
+    5,
+    7,
+    1,
+    2,
+    4
+   ],
+   "10": [
+    1,
+    7,
+    3,
+    9,
+    8,
+    6,
+    4,
+    2,
+    5,
+    0
+   ],
+   "11": [
+    1,
+    8,
+    9,
+    10,
+    3,
+    7,
+    4,
+    2,
+    5,
+    6,
+    0
+   ],
+   "12": [
+    1,
+    9,
+    10,
+    11,
+    8,
+    3,
+    7,
+    4,
+    5,
+    2,
+    6,
+    0
+   ]
+  },
+  "hierarchical__concat_bands15t__20261203_164732": {
+   "8": [
+    0,
+    4,
+    6,
+    5,
+    7,
+    1,
+    2,
+    3
+   ],
+   "9": [
+    0,
+    5,
+    1,
+    7,
+    6,
+    8,
+    2,
+    3,
+    4
+   ],
+   "10": [
+    0,
+    6,
+    7,
+    8,
+    9,
+    1,
+    2,
+    3,
+    5,
+    4
+   ],
+   "11": [
+    0,
+    7,
+    10,
+    9,
+    3,
+    8,
+    2,
+    4,
+    5,
+    6,
+    1
+   ],
+   "12": [
+    0,
+    7,
+    11,
+    1,
+    9,
+    8,
+    6,
+    2,
+    5,
+    4,
+    10,
+    3
+   ]
+  },
+  "hierarchical__concat_bands15n__20261203_164738": {
+   "8": [
+    0,
+    4,
+    2,
+    3,
+    7,
+    1,
+    6,
+    5
+   ],
+   "9": [
+    0,
+    5,
+    1,
+    2,
+    4,
+    8,
+    7,
+    3,
+    6
+   ],
+   "10": [
+    0,
+    6,
+    4,
+    3,
+    9,
+    5,
+    1,
+    8,
+    7,
+    2
+   ],
+   "11": [
+    1,
+    7,
+    10,
+    4,
+    5,
+    6,
+    3,
+    9,
+    8,
+    2,
+    0
+   ],
+   "12": [
+    1,
+    7,
+    11,
+    4,
+    2,
+    5,
+    6,
+    3,
+    8,
+    10,
+    9,
+    0
+   ]
+  },
+  "hierarchical__concat_bands15nu__20261203_164743": {
+   "8": [
+    0,
+    4,
+    2,
+    3,
+    7,
+    1,
+    6,
+    5
+   ],
+   "9": [
+    0,
+    5,
+    1,
+    2,
+    4,
+    8,
+    7,
+    3,
+    6
+   ],
+   "10": [
+    0,
+    6,
+    4,
+    3,
+    9,
+    5,
+    1,
+    8,
+    7,
+    2
+   ],
+   "11": [
+    1,
+    7,
+    10,
+    4,
+    5,
+    6,
+    3,
+    9,
+    8,
+    2,
+    0
+   ],
+   "12": [
+    1,
+    7,
+    11,
+    4,
+    2,
+    5,
+    6,
+    3,
+    8,
+    10,
+    9,
+    0
+   ]
+  },
+  "hierarchical__concat_bands5s__20261203_164748": {
+   "8": [
+    2,
+    5,
+    0,
+    1,
+    7,
+    6,
+    4,
+    3
+   ],
+   "9": [
+    3,
+    6,
+    2,
+    1,
+    0,
+    8,
+    5,
+    7,
+    4
+   ],
+   "10": [
+    3,
+    6,
+    2,
+    1,
+    9,
+    7,
+    4,
+    5,
+    8,
+    0
+   ],
+   "11": [
+    3,
+    6,
+    9,
+    1,
+    2,
+    7,
+    0,
+    5,
+    8,
+    10,
+    4
+   ],
+   "12": [
+    3,
+    7,
+    10,
+    1,
+    0,
+    2,
+    8,
+    5,
+    9,
+    6,
+    11,
+    4
+   ]
+  },
+  "hierarchical__concat_bands5n__20261203_164752": {
+   "8": [
+    3,
+    5,
+    0,
+    7,
+    2,
+    6,
+    1,
+    4
+   ],
+   "9": [
+    3,
+    6,
+    8,
+    0,
+    5,
+    2,
+    1,
+    7,
+    4
+   ],
+   "10": [
+    3,
+    6,
+    9,
+    0,
+    2,
+    5,
+    8,
+    1,
+    7,
+    4
+   ],
+   "11": [
+    3,
+    6,
+    2,
+    0,
+    9,
+    5,
+    8,
+    1,
+    4,
+    10,
+    7
+   ],
+   "12": [
+    4,
+    7,
+    2,
+    3,
+    0,
+    10,
+    6,
+    9,
+    5,
+    1,
+    11,
+    8
+   ]
+  },
+  "hierarchical__concat_bands5nu__20261203_164756": {
+   "8": [
+    3,
+    5,
+    0,
+    7,
+    2,
+    6,
+    1,
+    4
+   ],
+   "9": [
+    3,
+    6,
+    8,
+    0,
+    5,
+    2,
+    1,
+    7,
+    4
+   ],
+   "10": [
+    3,
+    6,
+    9,
+    0,
+    2,
+    5,
+    8,
+    1,
+    7,
+    4
+   ],
+   "11": [
+    3,
+    6,
+    2,
+    0,
+    9,
+    5,
+    8,
+    1,
+    4,
+    10,
+    7
+   ],
+   "12": [
+    4,
+    7,
+    2,
+    3,
+    0,
+    10,
+    6,
+    9,
+    5,
+    1,
+    11,
+    8
+   ]
+  },
+  "hierarchical__concat_hfas__20261203_164800": {
+   "8": [
+    3,
+    7,
+    0,
+    5,
+    4,
+    6,
+    2,
+    1
+   ],
+   "9": [
+    3,
+    8,
+    7,
+    0,
+    5,
+    4,
+    2,
+    6,
+    1
+   ],
+   "10": [
+    3,
+    9,
+    8,
+    0,
+    6,
+    5,
+    4,
+    2,
+    1,
+    7
+   ],
+   "11": [
+    4,
+    10,
+    5,
+    0,
+    9,
+    6,
+    1,
+    3,
+    8,
+    2,
+    7
+   ],
+   "12": [
+    4,
+    10,
+    5,
+    1,
+    0,
+    9,
+    6,
+    11,
+    8,
+    3,
+    2,
+    7
+   ]
+  },
+  "hierarchical__concat_bands15dct__20261203_164804": {
+   "8": [
+    0,
+    6,
+    4,
+    3,
+    5,
+    1,
+    2,
+    7
+   ],
+   "9": [
+    0,
+    7,
+    1,
+    4,
+    3,
+    6,
+    2,
+    5,
+    8
+   ],
+   "10": [
+    0,
+    8,
+    4,
+    5,
+    7,
+    1,
+    2,
+    3,
+    9,
+    6
+   ],
+   "11": [
+    1,
+    9,
+    8,
+    6,
+    5,
+    2,
+    3,
+    4,
+    7,
+    10,
+    0
+   ],
+   "12": [
+    1,
+    10,
+    9,
+    6,
+    7,
+    5,
+    2,
+    8,
+    11,
+    4,
+    3,
+    0
+   ]
+  },
+  "hierarchical__concat_bands15grad__20261203_164808": {
+   "8": [
+    2,
+    4,
+    0,
+    6,
+    1,
+    7,
+    5,
+    3
+   ],
+   "9": [
+    2,
+    4,
+    7,
+    0,
+    6,
+    1,
+    5,
+    8,
+    3
+   ],
+   "10": [
+    2,
+    4,
+    6,
+    0,
+    1,
+    8,
+    7,
+    5,
+    3,
+    9
+   ],
+   "11": [
+    3,
+    5,
+    1,
+    0,
+    7,
+    2,
+    9,
+    6,
+    4,
+    8,
+    10
+   ],
+   "12": [
+    3,
+    5,
+    1,
+    11,
+    0,
+    8,
+    6,
+    10,
+    4,
+    7,
+    9,
+    2
+   ]
+  },
+  "hierarchical__concat_bands15mom__20261203_164816": {
+   "8": [
+    7,
+    3,
+    6,
+    5,
+    1,
+    4,
+    0,
+    2
+   ],
+   "9": [
+    8,
+    4,
+    5,
+    7,
+    6,
+    0,
+    2,
+    1,
+    3
+   ],
+   "10": [
+    9,
+    4,
+    5,
+    8,
+    0,
+    6,
+    7,
+    2,
+    3,
+    1
+   ],
+   "11": [
+    10,
+    4,
+    1,
+    8,
+    5,
+    6,
+    9,
+    0,
+    7,
+    3,
+    2
+   ],
+   "12": [
+    11,
+    5,
+    0,
+    9,
+    8,
+    6,
+    7,
+    10,
+    4,
+    2,
+    3,
+    1
+   ]
   }
  },
  "labels": {
@@ -2186,6 +3178,102 @@
    "track_label": "K-means \u00b7 15 bands, moments per phase and sign",
    "run": "20261203_150235",
    "method": "kmeans",
+   "feature_set": "concat_bands15mom"
+  },
+  "hierarchical__concat_bands2__20261203_164714": {
+   "track_label": "Ward \u00b7 2 bands (v16)",
+   "run": "20261203_164714",
+   "method": "hierarchical",
+   "feature_set": "concat_bands2"
+  },
+  "hierarchical__concat_bands5__20261203_164703": {
+   "track_label": "Ward \u00b7 5 bands (v16)",
+   "run": "20261203_164703",
+   "method": "hierarchical",
+   "feature_set": "concat_bands5"
+  },
+  "hierarchical__concat_bands15__20261203_164656": {
+   "track_label": "Ward \u00b7 15 bands (v16)",
+   "run": "20261203_164656",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15"
+  },
+  "hierarchical__concat_hfa__20261203_164718": {
+   "track_label": "Ward \u00b7 HFA only (v16)",
+   "run": "20261203_164718",
+   "method": "hierarchical",
+   "feature_set": "concat_hfa"
+  },
+  "hierarchical__concat_bands15z__20261203_164722": {
+   "track_label": "Ward \u00b7 15 bands, each z-scored (v17)",
+   "run": "20261203_164722",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15z"
+  },
+  "hierarchical__concat_bands15s__20261203_164728": {
+   "track_label": "Ward \u00b7 15 bands, per-band shape (v17)",
+   "run": "20261203_164728",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15s"
+  },
+  "hierarchical__concat_bands15t__20261203_164732": {
+   "track_label": "Ward \u00b7 15 bands, ternary map",
+   "run": "20261203_164732",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15t"
+  },
+  "hierarchical__concat_bands15n__20261203_164738": {
+   "track_label": "Ward \u00b7 15 bands, noise-normalised",
+   "run": "20261203_164738",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15n"
+  },
+  "hierarchical__concat_bands15nu__20261203_164743": {
+   "track_label": "Ward \u00b7 15 bands, noise-normalised, unit length",
+   "run": "20261203_164743",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15nu"
+  },
+  "hierarchical__concat_bands5s__20261203_164748": {
+   "track_label": "Ward \u00b7 5 bands, per-band shape",
+   "run": "20261203_164748",
+   "method": "hierarchical",
+   "feature_set": "concat_bands5s"
+  },
+  "hierarchical__concat_bands5n__20261203_164752": {
+   "track_label": "Ward \u00b7 5 bands, noise-normalised",
+   "run": "20261203_164752",
+   "method": "hierarchical",
+   "feature_set": "concat_bands5n"
+  },
+  "hierarchical__concat_bands5nu__20261203_164756": {
+   "track_label": "Ward \u00b7 5 bands, noise-normalised, unit length",
+   "run": "20261203_164756",
+   "method": "hierarchical",
+   "feature_set": "concat_bands5nu"
+  },
+  "hierarchical__concat_hfas__20261203_164800": {
+   "track_label": "Ward \u00b7 HFA only, shape",
+   "run": "20261203_164800",
+   "method": "hierarchical",
+   "feature_set": "concat_hfas"
+  },
+  "hierarchical__concat_bands15dct__20261203_164804": {
+   "track_label": "Ward \u00b7 15 bands, 2D DCT block",
+   "run": "20261203_164804",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15dct"
+  },
+  "hierarchical__concat_bands15grad__20261203_164808": {
+   "track_label": "Ward \u00b7 15 bands, smoothed map + gradients",
+   "run": "20261203_164808",
+   "method": "hierarchical",
+   "feature_set": "concat_bands15grad"
+  },
+  "hierarchical__concat_bands15mom__20261203_164816": {
+   "track_label": "Ward \u00b7 15 bands, moments per phase and sign",
+   "run": "20261203_164816",
+   "method": "hierarchical",
    "feature_set": "concat_bands15mom"
   }
  },

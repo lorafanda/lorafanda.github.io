@@ -50,7 +50,7 @@
 <svg id="leads"></svg>
 <div id="panel">
   <h1>Exploded clusters</h1>
-  <div class="sub">one layer per cluster · <a href="cluster_visualizer_v19.html">cluster visualizer</a></div>
+  <div class="sub">one layer per cluster · <a id="vizlink" href="cluster_visualizer_v19.html">cluster visualizer</a></div>
   <label>Cohort</label>
   <select id="cohort"></select>
   <label>Run</label>
@@ -103,6 +103,12 @@ const COHORTS = {
          order: "cluster_visualizer_v19_order.json", run: "cnmf__concat_bands15__20261126_152829", K: 7 },
   v20: { label: "v20 · 1352 electrodes, 31 patients (2026-12-03)", bundle: FSAVG + "coverage_viz_v20/", centroids: CENROOT + "centroids_v20/",
          order: "cluster_visualizer_v20_order.json", run: "cnmf__concat_bands15__20261203_151209", K: 8 },
+  // the two other v20 caches (2026-12-07): the same electrodes, the cubes smoothed (sigma 2), or minus the
+  // patient's non-gated mean map; their fits of 12-07 (cNMF and k-means)
+  v20smooth: { label: "v20 smooth (sigma 2) · 1352 electrodes (2026-12-07)", bundle: FSAVG + "coverage_viz_v20smooth/", centroids: CENROOT + "centroids_v20smooth/",
+         order: "cluster_visualizer_v20smooth_order.json", run: "cnmf__concat_bands15__20261207_101349", K: 8 },
+  v20_ng: { label: "v20 minus non-gated mean · 1352 electrodes (2026-12-07)", bundle: FSAVG + "coverage_viz_v20_ng/", centroids: CENROOT + "centroids_v20_ng/",
+         order: "cluster_visualizer_v20_ng_order.json", run: "cnmf__concat_bands15__20261207_112106", K: 8 },
 };
 const GREY = 230;          // what a weak contact fades to (the cluster visualizer's grey)
 const LEAD_GREY = 6;       // below this lead of the loading over the rest, a contact fades to grey and turns faint
@@ -206,6 +212,7 @@ function figureOrder(runId, k, ids) {      // the order the clusters were matche
 const runOf = id => M.runs.find(r => r.id === id);
 async function loadCohort(v) {
   C = COHORTS[v];
+  $("vizlink").href = `cluster_visualizer_${v}.html`;       // the same cohort's cluster visualizer
   [M, CONTACTS, ORDER] = await Promise.all([
     once(v + "|manifest", () => fetchJSON(C.bundle + "manifest.json")),
     once(v + "|contacts", () => fetchJSON(C.bundle + "contacts.json")),

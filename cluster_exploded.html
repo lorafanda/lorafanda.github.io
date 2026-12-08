@@ -74,7 +74,7 @@
   <div class="segs" style="margin-top:6px"><button id="play">play</button><button id="png">PNG</button></div>
   <label>Overlays</label>
   <div class="segs" id="overlays">
-    <button id="regionsBtn" title="the 14 language regions as ellipsoids on every brain (key r)">regions</button>
+    <button id="regionsBtn" title="the 14 ROIs as ellipsoids on every brain (key r)">regions</button>
     <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
   </div>
   <div id="reglegend"></div>
@@ -109,7 +109,7 @@ import * as THREE from "three";
 // has a copy in each, joined by a line when hovered: the sharing is what the explosion shows. Every brain
 // faces the camera with the side chosen under View. Data: the bundles the cluster visualizer reads
 // (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure order
-// JSONs, the ghost surfaces of make_ghost_meshes.py, and language_regions_fsaverage.json for the regions.
+// JSONs, the ghost surfaces of make_ghost_meshes.py, and activity_viz/rois.json for the 14 ROIs.
 // ─────────────────────────────────────────────────────────────────────────────
 const REPO      = "https://raw.githubusercontent.com/lorafanda/Analysis_LoraFanda/main/";
 const FSAVG     = REPO + "02_FBM_Clustering/outputs/250_recon/fsaverage/";
@@ -136,7 +136,7 @@ const LW = 220;                                         // a label's width (css)
 const PAIR_GAP = 240;                                   // mm between the two brains of a pair (both sides, key b)
 const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
 const REGION_ALPHA = 0.17, REGION_FADE = 2.0;           // its opacity where it faces the viewer, and how fast it fades to its rim
-const REGIONS_JSON = "language_regions_fsaverage.json";
+const REGIONS_JSON = FSAVG + "activity_viz/rois.json";     // the 14 ROIs of functions/lf_anatomy.ROI_LABELS (make_roi_fill.py), 2026-12-08
 
 const $ = id => document.getElementById(id);
 const fetchJSON = async u => (await fetch(u, { cache: "no-store" })).json();
@@ -361,10 +361,12 @@ function applyHemis() {                      // the hemisphere each brain shows:
   });
 }
 
-// ── the 14 language regions (key r): ellipsoids on every brain ───────────────
-// language_regions_fsaverage.json: per region and hemisphere the centre, the three principal axes and the
+// ── the 14 ROIs (key r): ellipsoids on every brain ───────────────
+// rois.json (Lora's ROIs, hippocampus and amygdala in medial temporal): per ROI and hemisphere the centre, the three principal axes and the
 // SD along each, over the region's pial vertices; drawn as an ellipsoid of REGION_SD SDs, one colour per region
 const regionColour = k => new THREE.Color().setHSL((k * 0.618034) % 1, 0.72, 0.46, THREE.SRGBColorSpace);
+const roiColour = (r, k) => r.colour ? new THREE.Color().setRGB(r.colour[0] / 255, r.colour[1] / 255, r.colour[2] / 255, THREE.SRGBColorSpace)
+                                     : regionColour(k);                    // the region figure's colour where the JSON has one
 // the ellipsoid fades from its centre to its rim (Lora, 2026-12-07: "more transparent as r grows from the
 // centre"): the alpha is scaled by how squarely the surface faces the viewer - 1 at the centre of the blob on
 // screen, 0 at its silhouette - which is what a cloud densest at its centre looks like from any side
@@ -394,7 +396,7 @@ function regionMesh() {
       const [a0, a1, a2] = H.axes_mm.map(v => new THREE.Vector3(...v).normalize());
       basis.makeBasis(a0, a1, a2); sc.makeScale(...H.sd_mm.map(s => s * REGION_SD)); tr.makeTranslation(...H.centre_mm);
       mats.push(new THREE.Matrix4().copy(tr).multiply(basis).multiply(sc)); region.push(k); hemi.push(h);
-      im.setColorAt(n, regionColour(k)); names.push(`${k + 1} · ${r.name} · ${h}`); n++;
+      im.setColorAt(n, roiColour(r, k)); names.push(`${k + 1} · ${r.name} · ${h}`); n++;
     }
   });
   im.count = n; im.instanceColor.needsUpdate = true;
@@ -421,9 +423,9 @@ function applyRegions() {                    // add or drop the ellipsoids on ev
   lg.classList.toggle("on", S.regions && !!REGIONS);
   if (S.regions && REGIONS) {
     lg.innerHTML = Object.entries(REGIONS.regions).map(([id, r], k) =>
-      `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this region on or off"><span class="sw" style="background:${cssOf(regionColour(k))}"></span>` +
+      `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this region on or off"><span class="sw" style="background:${cssOf(roiColour(r, k))}"></span>` +
       `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
-      `<div class="small">ellipsoids of ${REGION_SD} SD of each region's pial vertices on fsaverage, both hemispheres; F1 to F12 or a click switch one region</div>`;
+      `<div class="small">ellipsoids of ${REGION_SD} SD of each ROI's points on fsaverage (hippocampus and amygdala in medial temporal), both hemispheres; F1 to F12 or a click switch one region</div>`;
     lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
   }
 }

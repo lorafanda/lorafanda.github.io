@@ -98,7 +98,7 @@
   <div class="segs" id="overlays">
     <button id="roiBtn" title="the 14 ROIs as patches on the cortex of every brain, as the cluster visualizer's balloons (key r)">ROIs</button>
     <button id="outlineBtn" title="the ROIs as their borders only (key o)">outline</button>
-    <button id="sigBtn" title="only the ROIs significant in each cluster, on that cluster's brain: enriched in colour, depleted in grey (19_region_bars, patient bootstrap)">significant</button>
+    <button id="sigBtn" title="only the ROIs enriched in each cluster, on that cluster's brain: the share of its members in the ROI sits above the cohort's with its whole bootstrap interval (19_region_bars)">significant</button>
     <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
   </div>
   <div id="reglegend"></div>
@@ -405,38 +405,28 @@ function applyHemis() {                      // the hemisphere each brain shows:
 
 // ── the ROI bars of a cluster (2026-12-10): 19_region_bars --rois --all-k, through roi_bars.json ─────────
 // per run, K and cluster: the share of the cluster's argmax members in each ROI, its 95 % patient-bootstrap
-// interval and the cohort's share; enriched = the interval above the cohort share, depleted = below
+// interval and the cohort's share; enriched = the whole interval above the cohort share. Only that counts as
+// significant (Lora, 2026-12-10: "remove the significance in the non-positive, keep the more than average")
 function barsOf(p) {
   if (!BARS || !D) return null;
   const e = BARS.runs[D.run.id] && BARS.runs[D.run.id][String(D.K)], c = e && e.clusters[String(D.order[p])];
   if (!c) return null;
-  const enriched = [], depleted = [];
-  BARS.rois.forEach((name, k) => {
-    if (c.lo[k] == null) return;
-    if (c.lo[k] > BARS.cohort_percent[k]) enriched.push(k + 1);
-    else if (c.hi[k] < BARS.cohort_percent[k]) depleted.push(k + 1);
-  });
-  return { entry: e, c, enriched, depleted };
+  const enriched = [];
+  BARS.rois.forEach((name, k) => { if (c.lo[k] != null && c.lo[k] > BARS.cohort_percent[k]) enriched.push(k + 1); });
+  return { entry: e, c, enriched };
 }
-// the significant subset of the ROI geometry for one cluster's brain: its enriched ROIs in colour, its
-// depleted ones in grey, the others gone; cached per layer and hemisphere by run, K and the ROI switches
+// the significant subset of the ROI geometry for one cluster's brain: its enriched ROIs, the others gone;
+// cached per layer and hemisphere by run, K and the ROI switches
 function sigGeo(L, h) {
   if (!S.sig || !ROI_GEO[h] || !ROIS) return null;
   const b = barsOf(L.p);
-  const on = new Set(b ? [...b.enriched, ...b.depleted].filter(k => S.regionOn[k - 1] !== false) : []);
-  const grey = new Set(b ? b.depleted : []);
-  const key = `${D.run.id}|${D.K}|${D.order[L.p]}|${[...on].join(",")}|${[...grey].join(",")}`;
+  const on = new Set(b ? b.enriched.filter(k => S.regionOn[k - 1] !== false) : []);
+  const key = `${D.run.id}|${D.K}|${D.order[L.p]}|${[...on].join(",")}`;
   L.sigKey = L.sigKey || {}; L.sigGeos = L.sigGeos || {};
   if (L.sigKey[h] === key) return L.sigGeos[h];
   const R = ROI_GEO[h], fill = new THREE.BufferGeometry();
   fill.setAttribute("position", R.fill.attributes.position); fill.setAttribute("normal", R.fill.attributes.normal); fill.setAttribute("alpha", R.fill.attributes.alpha);
-  let color = R.fill.attributes.color;
-  if (grey.size) {
-    const c = new Float32Array(color.array), id = GHOST.roi[h].id;
-    for (let v = 0; v < id.length; v++) if (grey.has(id[v])) c[3 * v] = c[3 * v + 1] = c[3 * v + 2] = 0.5;
-    color = new THREE.BufferAttribute(c, 3);
-  }
-  fill.setAttribute("color", color);
+  fill.setAttribute("color", R.fill.attributes.color);
   const index = [];
   for (let t = 0; t < R.tris.length; t += 4) if (on.has(R.tris[t + 3])) index.push(R.tris[t], R.tris[t + 1], R.tris[t + 2]);
   fill.setIndex(index);
@@ -444,10 +434,9 @@ function sigGeo(L, h) {
   for (let e = 0; e < R.edges.length; e += 4) {
     const kA = R.edges[e + 2], kB = R.edges[e + 3], k = on.has(kA) ? kA : on.has(kB) ? kB : 0;
     if (!k) continue;
-    const g = grey.has(k);
     for (const v of [R.edges[e], R.edges[e + 1]]) {
       pos.push(R.lifted[3 * v], R.lifted[3 * v + 1], R.lifted[3 * v + 2]);
-      col.push(g ? 0.5 : R.cols[k].r, g ? 0.5 : R.cols[k].g, g ? 0.5 : R.cols[k].b);
+      col.push(R.cols[k].r, R.cols[k].g, R.cols[k].b);
     }
   }
   const line = new THREE.BufferGeometry();
@@ -477,15 +466,15 @@ function roiPanel() {
     const r = ROIS && ROIS.regions[String(k + 1)], colr = r ? cssOf(roiColour(r)) : "#888";
     const pct = c.pct[k], lo = c.lo[k], hi = c.hi[k], coh = BARS.cohort_percent[k];
     if (pct == null) return "";
-    const en = b.enriched.includes(k + 1), de = b.depleted.includes(k + 1), w = v => `${(100 * v / top).toFixed(1)}%`;
-    return `<div class="row${en || de ? " sig" : ""}" title="${esc(name)}: ${pct}% of the cluster's members [${lo}, ${hi}] · cohort ${coh}%${en ? " · enriched" : de ? " · depleted" : ""}">` +
-      `<span class="nm">${en ? "▲ " : de ? "▼ " : ""}${esc(name)}</span>` +
-      `<span class="bar"><i style="width:${w(pct)};background:${de ? "#8d969e" : colr}"></i><u style="left:${w(lo)};width:${w(Math.max(0, hi - lo))}"></u><s style="left:${w(coh)}"></s></span>` +
+    const en = b.enriched.includes(k + 1), w = v => `${(100 * v / top).toFixed(1)}%`;
+    return `<div class="row${en ? " sig" : ""}" title="${esc(name)}: ${pct}% of the cluster's members [${lo}, ${hi}] · cohort ${coh}%${en ? " · enriched" : ""}">` +
+      `<span class="nm">${en ? "▲ " : ""}${esc(name)}</span>` +
+      `<span class="bar"><i style="width:${w(pct)};background:${colr}"></i><u style="left:${w(lo)};width:${w(Math.max(0, hi - lo))}"></u><s style="left:${w(coh)}"></s></span>` +
       `<span class="pct">${Math.round(pct)}%</span></div>`;
   }).join("");
   P.innerHTML = `<h2>${esc(L.text)}</h2>` +
     `<div class="sub">share of the cluster's ${c.n} argmax members in each ROI, with its 95 % patient-bootstrap interval; the yellow tick is the cohort's share. ` +
-    `▲ enriched (interval above it), ▼ depleted (below)${b.entry.passes ? "" : " · this partition FAILS the 50 % one-patient rule"}.</div>` + rows +
+    `▲ enriched: the whole interval above the cohort's share${b.entry.passes ? "" : " · this partition FAILS the 50 % one-patient rule"}.</div>` + rows +
     `<div class="key">19_region_bars.py --rois --all-k on ${esc(BARS.cache || S.cohort)}; the bars are for the argmax members at this K, not the sliders' selection.</div>`;
 }
 
@@ -579,7 +568,7 @@ function roiLegend() {
     `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this ROI on or off"><span class="sw" style="background:${cssOf(roiColour(r))}"></span>` +
     `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
     `<div class="small">${S.roi === "fill" ? "each ROI's patch of cortex, strongest at its centre (the visualizer's balloons)" : "each ROI's border on the cortex"}` +
-    `${S.sig ? "; significant only: each brain keeps the ROIs enriched in its cluster (in colour) or depleted (grey) by the 19_region_bars bootstrap" : ""}; F1 to F12 or a click switch one ROI</div>`;
+    `${S.sig ? "; significant only: each brain keeps the ROIs enriched in its cluster (the 19_region_bars bootstrap interval above the cohort's share)" : ""}; F1 to F12 or a click switch one ROI</div>`;
   lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
 }
 async function setRoi(mode) {                // "off" | "fill" | "outline"

@@ -119,7 +119,7 @@
 <div id="labels"></div>
 <div id="roipanel"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>significant</b> only a cluster's own · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the ring · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>significant</b> only a cluster's own · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the overview · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -128,7 +128,7 @@ import * as THREE from "three";
 // ─────────────────────────────────────────────────────────────────────────────
 // EXPLODED CLUSTERS (Lora, 2026-12-07: "scrolling should separate the brain with all electrodes into its
 // clusters"). One brain at rest - every contact, once per cluster it belongs to, the copies coincident. The
-// wheel pulls it apart onto a ring round the brain, K layers in figure order, each a faint ghost of the
+// wheel pulls it apart into two columns, a parenthesis each side, K layers in figure order, each a faint ghost of the
 // glass brain carrying one cluster's contacts; a label at the window's border, joined to its brain by a
 // leader line, carries the cluster's centroid and its three largest regions. A contact in several clusters
 // has a copy in each, joined by a line when hovered: the sharing is what the explosion shows. Every brain
@@ -210,15 +210,22 @@ camera.up.set(0, 0, 1);                                    // z is up: superior
 scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewer, as the glass brain is lit
 scene.add(headlight);
-const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1, home: new THREE.Vector3(0, -15, 15) };
-// the ring's radius at full separation: room for K brains, twice as much with both sides shown
-const RING = () => 34 * Math.max(5, LAYERS.length) * (S.pair ? 2.1 : 1);
+const CAM = { az: 270, el: 88, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1, home: new THREE.Vector3(0, -15, 15) };   // from above, the columns flat on screen
+// THE TWO COLUMNS (Lora, 2026-12-10: "like an open and a closed parenthesis rather than an oval, nothing at the
+// top and bottom, distributed on the sides"): the first half of the layers down a "(" on the left, the rest
+// down a ")" on the right, in figure order, each column centred, bulging outward in the middle; a fixed step
+// down a column keeps every brain clear of its neighbour. Seen from above by default, nothing is foreshortened.
+const COL_DY = 200, COL_W0 = 150, COL_BULGE = 90, BRAIN = 230;   // mm: the step down a column, the columns' half gap at their ends, the bulge, a brain with its margin
+const colHalfGap = () => COL_W0 + (S.pair ? PAIR_GAP / 2 : 0);
+const colSpread = K => ({ w: 2 * (colHalfGap() + COL_BULGE), h: (Math.ceil(K / 2) - 1) * COL_DY });   // between the outermost brain centres at full separation
 function placeCamera() {
   const a = CAM.az * Math.PI / 180, e = CAM.el * Math.PI / 180;
-  // the camera backs off as the ring grows: far enough for the ring plus a brain to fit the shown part of the
-  // frame, in width and in height (the aspect capped, so a wide window does not shrink the brains for nothing)
-  const R = RING() * S.t, tanH = Math.tan(camera.fov / 2 * Math.PI / 180), extra = S.pair ? PAIR_GAP : 0;
-  const need = Math.max((2.1 * R + 230 + extra) / (2 * tanH * Math.min(camera.aspect * CAM.frac, 1.7)), (1.95 * R + 230) / (2 * tanH));
+  // the camera backs off as the columns open: far enough for them to fit the shown part of the frame, in
+  // width and in height (the aspect capped, so a wide window does not shrink the brains for nothing)
+  const sp = colSpread(LAYERS.length || 1), tanH = Math.tan(camera.fov / 2 * Math.PI / 180);
+  const Wt = sp.w * S.t + BRAIN + (S.pair ? PAIR_GAP : 0), Ht = sp.h * S.t + BRAIN;
+  const shown = innerWidth * CAM.frac, free = Math.max(0.4, (shown - 2 * (LW + 12)) / shown);   // the labels' strips at both borders stay clear of brains
+  const need = Math.max(Wt / (2 * tanH * Math.min(camera.aspect * CAM.frac, 1.7) * free), Ht / (2 * tanH));
   // ZOOM INTO ONE CLUSTER (Lora, 2026-12-10: "clicking on one cluster zooms into it, clicking out zooms out to
   // the circle view"): the target slides from the ring's centre to that cluster's brain and the distance to
   // what one brain (or its pair) needs, ZOOM.a easing between the two (frame)
@@ -333,12 +340,13 @@ function members() {
   return { layers, byContact, K };
 }
 
-// ── the ring, and how every brain faces the camera ───────────────────────────
-// the layers on a ring round the brain, #1 in front then round, growing with the separation (almost a
-// circle, Lora 2026-12-07)
+// ── the two columns, and how every brain faces the camera ────────────────────
+// layer p's place at separation t: the first ceil(K/2) layers down the left column, the rest down the right,
+// top to bottom in figure order; y steps COL_DY, x the column's half gap plus a bulge that peaks mid-column
 function layerPosK(p, K, t) {
-  const a = Math.PI / 2 - 2 * Math.PI * p / K, R = 34 * Math.max(5, K) * (S.pair ? 2.1 : 1) * t;
-  return [1.03 * R * Math.cos(a), 0.97 * R * Math.sin(a), 0];
+  const nL = Math.ceil(K / 2), left = p < nL, n = left ? nL : K - nL, i = left ? p : p - nL;
+  const H = (n - 1) * COL_DY / 2, y = H - i * COL_DY, bulge = COL_BULGE * (H > 0 ? Math.cos(Math.PI * y / (2 * H)) : 1);
+  return [(colHalfGap() + bulge) * (left ? -1 : 1) * t, y * t, 0];
 }
 const layerPos = p => layerPosK(p, LAYERS.length, S.t);
 // EVERY BRAIN FACES THE CAMERA with the side the View buttons choose (Lora, 2026-12-07: "if I click left, I
@@ -867,30 +875,28 @@ async function drawCentroids() {
 
 // ── the labels at the window's border, each joined to its brain ──────────────
 // (Lora, 2026-12-07: "light grey like the brain, pointing to the outside area of each brain but far away
-// from it, in the border of the window"). Each label goes from the ring's centre through its brain to the
-// border of the window (inside a margin, clear of the panel); labels that land on each other are pushed
-// apart; a leader line runs from the label to the near edge of its brain.
+// from it, in the border of the window"). Each label sits at the window's border (inside a margin, clear of
+// the panel) on the side of its brain's column, level with the brain; labels that land on each other are
+// pushed apart; a leader line comes in level from the label to the outer edge of its brain.
 const v3 = new THREE.Vector3();
 const screenOf = (x, y, z) => { v3.set(x, y, z).project(camera); return [(v3.x + 1) / 2 * innerWidth, (1 - v3.y) / 2 * innerHeight]; };
 function placeLabels() {
   const w = innerWidth, h = innerHeight, show = Math.max(0, Math.min(1, (S.t - TOUCH_T) / 0.2));
   const [cx, cy] = screenOf(CAM.target.x, CAM.target.y, CAM.target.z);
-  const facing = Math.cos(CAM.az * Math.PI / 180) >= 0 ? -1 : 1;
+  const nL = Math.ceil(LAYERS.length / 2), xFlip = Math.sin(CAM.az * Math.PI / 180) > 0;   // the view turned so the left column is on the right
   for (const L of LAYERS) {
-    const P = layerPos(L.p), r = Math.hypot(P[0], P[1]);
-    const ox = r > 1 ? P[0] / r : facing, oy = r > 1 ? P[1] / r : 0;        // outward from the ring's centre
     const LH = L.lab.offsetHeight || 110;
     const box = { l: (w > 520 ? 316 : 12) + LW / 2, r: w - 12 - LW / 2, t: 12 + LH / 2, b: h - 36 - LH / 2 };
-    const h0 = brains()[0].hemi, Cb = worldOf([h0 === "lh" ? -32 : h0 === "rh" ? 32 : 0, -15, 10], L.p, "lh");
-    const [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);                            // the first brain's centre on screen
-    let dx = bx - cx, dy = by - cy;
-    if (Math.hypot(dx, dy) < 2) { const [qx, qy] = screenOf(ox * 100, -15 + oy * 100, 10); dx = qx - cx; dy = qy - cy; }
-    const len = Math.hypot(dx, dy) || 1; dx /= len; dy /= len;
-    const sx = dx > 1e-6 ? (box.r - cx) / dx : dx < -1e-6 ? (box.l - cx) / dx : Infinity;
-    const sy = dy > 1e-6 ? (box.b - cy) / dy : dy < -1e-6 ? (box.t - cy) / dy : Infinity;
-    const s = Math.max(0, Math.min(sx, sy));
-    const [ex, ey] = screenOf(Cb[0] + ox * 85, Cb[1] + oy * 85, Cb[2]);         // the near edge of the brain
-    L.ui = { x: Math.max(box.l, Math.min(box.r, cx + s * dx)), y: Math.max(box.t, Math.min(box.b, cy + s * dy)), w: LW, h: LH, ex, ey, show, box };
+    // the side: where the layer's centre is on screen (its column's side while the layers still coincide);
+    // the brain the leader meets is the outer one of the pair when both sides are shown
+    const P = layerPos(L.p), [px, py] = screenOf(P[0], P[1], P[2]);
+    const side = Math.abs(px - cx) > 1 ? Math.sign(px - cx) : (L.p < nL ? -1 : 1) * (xFlip ? -1 : 1);
+    const hemi = S.pair ? (side < 0 ? "lh" : "rh") : brains()[0].hemi;
+    const Cb = worldOf([hemi === "lh" ? -32 : hemi === "rh" ? 32 : 0, -15, 10], L.p, hemi || "lh");
+    const [bx, by] = screenOf(Cb[0], Cb[1], Cb[2]);                            // that brain's centre on screen
+    const [qx, qy] = screenOf(Cb[0] + RIGHT.x * 85, Cb[1] + RIGHT.y * 85, Cb[2] + RIGHT.z * 85);   // 85 mm across the screen, in pixels
+    L.ui = { x: side < 0 ? box.l : box.r, y: Math.max(box.t, Math.min(box.b, by)), w: LW, h: LH,
+             ex: bx + side * Math.hypot(qx - bx, qy - by), ey: by, show, box };
   }
   // labels that land on each other are pushed apart, in y when stacked at a side, else in x
   for (let it = 0; it < 8; it++) {
@@ -1031,7 +1037,7 @@ cv.addEventListener("pointermove", e => {
       Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(0, 1, 0), dx * 0.008));
       Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(1, 0, 0), dy * 0.008));
     } else {
-      CAM.az -= dx * 0.4; CAM.el = Math.max(4, Math.min(72, CAM.el + dy * 0.4));
+      CAM.az -= dx * 0.4; CAM.el = Math.max(4, Math.min(89, CAM.el + dy * 0.4));
     }
     return;
   }

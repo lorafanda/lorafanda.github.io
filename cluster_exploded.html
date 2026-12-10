@@ -100,7 +100,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the ring · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -168,7 +168,8 @@ function mixGrey(col, gl) {                // the colour, pulled towards GREY as
 // ── state ────────────────────────────────────────────────────────────────────
 const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, sizeOn: true, loadOn: true,
             t: 0, links: "hover", colour: "cluster", view: "oblique", pair: false, roi: "off", regionOn: [],
-            iso: null, hover: null, play: null };
+            iso: null, zoom: null, hover: null, play: null };
+const ZOOM = { a: 0 };                                     // how far the camera has flown into the zoomed cluster, 0 ring .. 1 one brain
 let C = null;                                              // the cohort's paths (COHORTS[S.cohort])
 let M = null, CONTACTS = null, ORDER = null, GHOST = { roi: {} };   // manifest, contacts, figure order, ghost geometries (+ the ROI per vertex)
 let ROIS = null, ROI_GEO = {};                             // rois.json; per hemisphere the ROI patches and borders on the ghost
@@ -189,7 +190,7 @@ camera.up.set(0, 0, 1);                                    // z is up: superior
 scene.add(new THREE.AmbientLight(0xffffff, 0.9));
 const headlight = new THREE.DirectionalLight(0xffffff, 1.6);   // from the viewer, as the glass brain is lit
 scene.add(headlight);
-const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1 };
+const CAM = { az: 25, el: 35, dist: 430, target: new THREE.Vector3(0, -15, 15), frac: 1, home: new THREE.Vector3(0, -15, 15) };
 // the ring's radius at full separation: room for K brains, twice as much with both sides shown
 const RING = () => 34 * Math.max(5, LAYERS.length) * (S.pair ? 2.1 : 1);
 function placeCamera() {
@@ -198,7 +199,13 @@ function placeCamera() {
   // frame, in width and in height (the aspect capped, so a wide window does not shrink the brains for nothing)
   const R = RING() * S.t, tanH = Math.tan(camera.fov / 2 * Math.PI / 180), extra = S.pair ? PAIR_GAP : 0;
   const need = Math.max((2.1 * R + 230 + extra) / (2 * tanH * Math.min(camera.aspect * CAM.frac, 1.7)), (1.95 * R + 230) / (2 * tanH));
-  const dist = CAM.dist * Math.max(1, need / 430);
+  // ZOOM INTO ONE CLUSTER (Lora, 2026-12-10: "clicking on one cluster zooms into it, clicking out zooms out to
+  // the circle view"): the target slides from the ring's centre to that cluster's brain and the distance to
+  // what one brain (or its pair) needs, ZOOM.a easing between the two (frame)
+  const P = S.zoom !== null && LAYERS[S.zoom] ? layerPos(S.zoom) : [0, 0, 0], za = ZOOM.a;
+  const one = CAM.dist * (S.pair ? 1.6 : 1);
+  const dist = CAM.dist * Math.max(1, need / 430) * (1 - za) + one * za;
+  CAM.target.set(CAM.home.x + P[0] * za, CAM.home.y + P[1] * za, CAM.home.z + P[2] * za);
   camera.position.set(CAM.target.x - dist * Math.cos(e) * Math.cos(a),
                       CAM.target.y + dist * Math.cos(e) * Math.sin(a),
                       CAM.target.z + dist * Math.sin(e));
@@ -480,6 +487,10 @@ function toggleRegion(k) {                   // one ROI on or off on every brain
   const row = document.querySelector(`#reglegend div[data-k="${k}"]`);
   if (row) row.classList.toggle("off", !S.regionOn[k]);
 }
+function zoomTo(p) {                        // p = a layer to fly into, null = back to the ring; the zoomed cluster stands alone
+  S.zoom = p; S.iso = p;
+  applyIso();
+}
 function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); applyHemis(); placeLayers(); }
 
 // ── the layers ───────────────────────────────────────────────────────────────
@@ -567,8 +578,8 @@ function build() {
       (top ? ` · ${esc(top[0])} ${share}%${share > 50 ? " <i>★</i>" : ""}` : "") + `</span>` +
       `<div class="reg">${regions.length ? regions.map(([n, c]) => `${esc(n)} ${c}`).join(" · ") : "no cortical labels"}</div>` +
       `<canvas width="202" height="48"></canvas>`;
-    lab.title = "click: this layer alone (esc: all)";
-    lab.onclick = () => { S.iso = S.iso === p ? null : p; applyIso(); };
+    lab.title = "click: zoom into this cluster (click the background or esc: back to the ring)";
+    lab.onclick = () => zoomTo(S.zoom === p ? null : p);
     $("labels").appendChild(lab);
     const lead = document.createElementNS("http://www.w3.org/2000/svg", "g");
     lead.innerHTML = `<line stroke="#9a9a9a" stroke-width="1"/><circle r="3" fill="#9a9a9a"/>`;
@@ -794,7 +805,7 @@ function placeLabels() {
     }
   }
   for (const L of LAYERS) {
-    const U = L.ui, on = S.iso === null || S.iso === L.p, op = U.show * (on ? 1 : 0.4);
+    const U = L.ui, on = S.iso === null || S.iso === L.p, op = U.show * (on ? 1 : S.zoom !== null ? 0 : 0.4);   // zoomed in: only that cluster's label
     L.lab.style.left = `${U.x}px`; L.lab.style.top = `${U.y}px`;
     L.lab.style.opacity = op; L.lab.style.pointerEvents = U.show > 0.5 ? "auto" : "none";
     const line = L.lead.firstElementChild, dot = L.lead.lastElementChild;
@@ -809,6 +820,7 @@ let lastFrame = performance.now();
 function frame(now) {
   const dt = Math.min(0.1, (now - lastFrame) / 1000); lastFrame = now;
   if (S.play) { S.play.phase += dt * 2 * Math.PI / 12; setT(0.5 - 0.5 * Math.cos(S.play.phase), true); }   // a 12 s loop, slow at both ends
+  ZOOM.a += ((S.zoom === null ? 0 : 1) - ZOOM.a) * Math.min(1, dt * 5);                                     // the fly in or out
   placeCamera();
   placeLayers();
   if (MORPH) MORPH.step(now);
@@ -911,11 +923,11 @@ function exportPNG() {
 // ── interaction ──────────────────────────────────────────────────────────────
 const cv = renderer.domElement;
 let drag = null;
-cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, turn: e.ctrlKey || e.metaKey }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener("pointerdown", e => { drag = { x: e.clientX, y: e.clientY, turn: e.ctrlKey || e.metaKey, moved: 0 }; cv.setPointerCapture(e.pointerId); });
 cv.addEventListener("pointermove", e => {
   if (drag) {
     const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
-    drag.x = e.clientX; drag.y = e.clientY;
+    drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
     if (drag.turn) {                      // the brains turn, about the camera's up axis and its right axis
       Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(0, 1, 0), dx * 0.008));
       Q_FREE.premultiply(_q.setFromAxisAngle(_v.set(1, 0, 0), dy * 0.008));
@@ -926,7 +938,11 @@ cv.addEventListener("pointermove", e => {
   }
   hover(e);
 });
-cv.addEventListener("pointerup", e => { drag = null; cv.releasePointerCapture(e.pointerId); });
+cv.addEventListener("pointerup", e => {
+  const click = drag && drag.moved < 4;
+  drag = null; cv.releasePointerCapture(e.pointerId);
+  if (click && S.zoom !== null && S.hover === null) zoomTo(null);   // a click on the background: back to the ring
+});
 cv.addEventListener("wheel", e => {
   e.preventDefault();
   if (e.ctrlKey || e.metaKey) { CAM.dist = Math.max(120, Math.min(2500, CAM.dist * (e.deltaY > 0 ? 1.1 : 1 / 1.1))); return; }
@@ -936,7 +952,7 @@ window.addEventListener("keydown", e => {
   if (e.target.tagName === "SELECT" || e.target.tagName === "INPUT") return;
   if (e.key === "+" || e.key === "=") CAM.dist = Math.max(120, CAM.dist / 1.15);
   else if (e.key === "-") CAM.dist = Math.min(2500, CAM.dist * 1.15);
-  else if (e.key === "Escape") { S.iso = null; applyIso(); }
+  else if (e.key === "Escape") zoomTo(null);
   else if (e.key === "0") setT(0);
   else if (e.key === "1") setT(1);
   else if (e.key === "r" || e.key === "R") toggleRoi();
@@ -995,7 +1011,7 @@ function panel() {
   const co = $("cohort");
   co.innerHTML = Object.entries(COHORTS).map(([v, c]) => `<option value="${v}">${esc(c.label)}</option>`).join("");
   co.value = S.cohort;
-  co.onchange = async () => { S.cohort = co.value; S.runId = COHORTS[S.cohort].run; S.K = COHORTS[S.cohort].K; S.iso = null; await go(true); };
+  co.onchange = async () => { S.cohort = co.value; S.runId = COHORTS[S.cohort].run; S.K = COHORTS[S.cohort].K; S.iso = null; S.zoom = null; await go(true); };
   $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };   // build draws the centroids too
   $("typMax").oninput = e => { S.typMax = Number(e.target.value) / 100; $("typVal").textContent = `${e.target.value}%`; build(); };
   $("enc").querySelectorAll("button").forEach(b => b.onclick = () => {
@@ -1032,12 +1048,12 @@ function runSelect() {
   sel.innerHTML = M.runs.map(r => `<option value="${esc(r.id)}">${esc(runLabel(r))}</option>`).join("");
   sel.value = S.runId;
   $("runcount").textContent = `${M.runs.length} of this cohort`;
-  sel.onchange = () => { S.runId = sel.value; S.iso = null; go(); };
+  sel.onchange = () => { S.runId = sel.value; S.iso = null; S.zoom = null; go(); };
 }
 function kButtons() {
   const r = runOf(S.runId), ks = (r.sweep && r.sweep.ks) || [r.k];
   $("ks").innerHTML = ks.map(k => `<button data-k="${k}"${k === S.K ? ' class="on"' : ""}>${k}${k === r.k ? " ★" : ""}</button>`).join("");
-  $("ks").querySelectorAll("button").forEach(b => b.onclick = () => { S.K = Number(b.dataset.k); S.iso = null; go(); });
+  $("ks").querySelectorAll("button").forEach(b => b.onclick = () => { S.K = Number(b.dataset.k); S.iso = null; S.zoom = null; go(); });
 }
 let going = 0;
 async function go(cohortChanged) {
@@ -1075,7 +1091,7 @@ window.addEventListener("hashchange", () => {        // a hash typed or pasted i
   S.iso = null; go(changed);
 });
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
-window.EXPLODED = { S, CAM, camera, exportPNG, setRoi, toggleRegion, togglePair, get D() { return D; }, get LAYERS() { return LAYERS; }, get ROI_GEO() { return ROI_GEO; } };   // for the console
+window.EXPLODED = { S, CAM, camera, exportPNG, setRoi, toggleRegion, togglePair, zoomTo, get D() { return D; }, get LAYERS() { return LAYERS; }, get ROI_GEO() { return ROI_GEO; } };   // for the console
 </script>
 </body>
 </html>

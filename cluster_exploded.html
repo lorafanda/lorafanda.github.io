@@ -69,12 +69,18 @@
   <label>Mahalanobis <span id="typVal">100%</span></label>
   <input type="range" id="typMax" min="0" max="100" step="5" value="100">
   <div class="small" id="typnote">every contact; lower it to keep only the share of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster)</div>
+  <label>Encodings <span>switch one off to read the other</span></label>
+  <div class="segs" id="enc">
+    <button data-e="size" class="on" title="the closest to the cluster's centroid are the largest (typicality rank, the Mahalanobis one)">size = Mahalanobis</button>
+    <button data-e="load" class="on" title="below a lead of 6 a contact fades to grey and turns faint">colour = loading</button>
+  </div>
   <label>Separation <span id="tVal">0%</span></label>
   <input type="range" id="t" min="0" max="1" step="0.01" value="0">
   <div class="segs" style="margin-top:6px"><button id="play">play</button><button id="png">PNG</button></div>
   <label>Overlays</label>
   <div class="segs" id="overlays">
-    <button id="regionsBtn" title="the 14 ROIs as ellipsoids on every brain (key r)">regions</button>
+    <button id="roiBtn" title="the 14 ROIs as patches on the cortex of every brain, as the cluster visualizer's balloons (key r)">ROIs</button>
+    <button id="outlineBtn" title="the ROIs as their borders only (key o)">outline</button>
     <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
   </div>
   <div id="reglegend"></div>
@@ -94,7 +100,7 @@
 </div>
 <div id="labels"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> regions (<b>F1</b>–<b>F12</b> one at a time) · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> isolate · <b>esc</b> all layers · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -109,7 +115,8 @@ import * as THREE from "three";
 // has a copy in each, joined by a line when hovered: the sharing is what the explosion shows. Every brain
 // faces the camera with the side chosen under View. Data: the bundles the cluster visualizer reads
 // (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure order
-// JSONs, the ghost surfaces of make_ghost_meshes.py, and activity_viz/rois.json for the 14 ROIs.
+// JSONs, the ghost surfaces of make_ghost_meshes.py with the ROI of each ghost vertex (make_ghost_roi.py),
+// and activity_viz/rois.json for the 14 ROIs' names and colours.
 // ─────────────────────────────────────────────────────────────────────────────
 const REPO      = "https://raw.githubusercontent.com/lorafanda/Analysis_LoraFanda/main/";
 const FSAVG     = REPO + "02_FBM_Clustering/outputs/250_recon/fsaverage/";
@@ -134,9 +141,8 @@ const VLIM = { dB: 3, ternary: 1 };                     // the centroid's colour
 const FALLBACK_REP = "concat_bands15";                  // the centroid of a set without a band x time matrix is shown on this
 const LW = 220;                                         // a label's width (css)
 const PAIR_GAP = 240;                                   // mm between the two brains of a pair (both sides, key b)
-const REGION_SD = 1.5;                                  // a region's ellipsoid: this many SDs of its vertices along each axis
-const REGION_ALPHA = 0.17, REGION_FADE = 2.0;           // its opacity where it faces the viewer, and how fast it fades to its rim
-const REGIONS_JSON = FSAVG + "activity_viz/rois.json";     // the 14 ROIs of functions/lf_anatomy.ROI_LABELS (make_roi_fill.py), 2026-12-08
+const ROIS_JSON = FSAVG + "activity_viz/rois.json";     // the 14 ROIs of functions/lf_anatomy.ROI_LABELS (make_roi_fill.py), 2026-12-08
+const ROI_LIFT = 1.5, ROI_ALPHA = [0.55, 0.32, 0.14];   // the patches sit this far off the cortex; their alpha by ring (inner, middle, outer), as the visualizer's balloons
 
 const $ = id => document.getElementById(id);
 const fetchJSON = async u => (await fetch(u, { cache: "no-store" })).json();
@@ -160,11 +166,12 @@ function mixGrey(col, gl) {                // the colour, pulled towards GREY as
 }
 
 // ── state ────────────────────────────────────────────────────────────────────
-const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, t: 0, links: "hover", colour: "cluster",
-            view: "oblique", pair: false, regions: false, regionOn: [], iso: null, hover: null, play: null };
+const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, sizeOn: true, loadOn: true,
+            t: 0, links: "hover", colour: "cluster", view: "oblique", pair: false, roi: "off", regionOn: [],
+            iso: null, hover: null, play: null };
 let C = null;                                              // the cohort's paths (COHORTS[S.cohort])
-let M = null, CONTACTS = null, ORDER = null, GHOST = {};   // manifest, contacts, figure order, ghost geometries
-let REGIONS = null;                                        // language_regions_fsaverage.json, fetched when first shown
+let M = null, CONTACTS = null, ORDER = null, GHOST = { roi: {} };   // manifest, contacts, figure order, ghost geometries (+ the ROI per vertex)
+let ROIS = null, ROI_GEO = {};                             // rois.json; per hemisphere the ROI patches and borders on the ghost
 let D = null;                                              // the run on screen (loadRun)
 let LAYERS = [];                                           // one per cluster in figure order (build)
 let LINKS = null, HILITE = [], MORPH = null;               // the lines between copies; the hover rings; a K / run change in flight
@@ -217,12 +224,14 @@ for (let k = 0; k < 16; k++) {                             // the hover rings, o
 
 // ── data ─────────────────────────────────────────────────────────────────────
 async function loadGhost(h) {
-  const buf = await fetchBin(FSAVG + `meshes/fsaverage_${h}.ghost.bin`);
+  const [buf, rb] = await Promise.all([fetchBin(FSAVG + `meshes/fsaverage_${h}.ghost.bin`), fetchBin(FSAVG + `meshes/fsaverage_${h}.ghost.roi.bin`)]);
   const [nv, nt] = new Uint32Array(buf, 0, 2);
   const g = new THREE.BufferGeometry();
   g.setAttribute("position", new THREE.BufferAttribute(new Float32Array(buf, 8, nv * 3), 3));
   g.setIndex(new THREE.BufferAttribute(new Uint32Array(buf, 8 + nv * 12, nt * 3), 1));
   g.computeVertexNormals();
+  const n = new Uint32Array(rb, 0, 1)[0];                    // the ROI id and the ring of every ghost vertex
+  GHOST.roi[h] = { id: new Uint8Array(rb, 4, n), ring: new Uint8Array(rb, 4 + n, n) };
   return g;
 }
 function figureOrder(runId, k, ids) {      // the order the clusters were matched into, as the visualizer
@@ -243,18 +252,18 @@ async function loadCohort(v) {
 }
 
 // everything the page needs for one run at one K: labels per contact, the full loadings G(i, j) where the
-// run has them, the typicality row, the clusters in figure order
+// run has them (and rows, the contact -> row map), the typicality row, the clusters in figure order
 async function loadRun(runId, K) {
   const v = S.cohort, r = runOf(runId), base = `${C.bundle}${r.dir}/`, sw = r.sweep || {};
   const published = Number(K) === Number(r.k);
   const labels = published ? CONTACTS.runs[runId]
                : (await once(v + "|" + runId + "|labels", () => fetchJSON(base + sw.labels)))[String(K)];
-  let G = null;
+  let G = null, rows = null;
   try {
+    if (sw.rows) rows = await once(v + "|" + runId + "|rows", async () => new Uint16Array(await fetchBin(base + sw.rows)));
     const meta = await once(v + "|" + runId + "|cen", () => fetchJSON(C.centroids + runId + ".json"));
-    if (meta && meta.w_file && sw.rows) {
+    if (meta && meta.w_file && rows) {
       const W = await once(v + "|" + runId + "|w", async () => new Uint16Array(await fetchBin(C.centroids + meta.w_file)));
-      const rows = await once(v + "|" + runId + "|rows", async () => new Uint16Array(await fetchBin(base + sw.rows)));
       const off = meta.w_offsets[String(K)], sc = meta.w_scale, k = Number(K);
       if (off !== undefined) G = (i, j) => { const row = rows[i]; return row === 65535 ? null : W[off + row * k + j] * sc; };
     }
@@ -266,7 +275,7 @@ async function loadRun(runId, K) {
     if (ri >= 0) typ = all.subarray(ri * n, (ri + 1) * n);
   }
   const ids = [...new Set((labels || []).flatMap(L => Array.isArray(L) ? L : []))].sort((a, b) => a - b);
-  return { run: r, K: Number(K), labels, G, typ, order: figureOrder(runId, K, ids) };
+  return { run: r, K: Number(K), labels, G, rows, typ, order: figureOrder(runId, K, ids) };
 }
 
 // ── membership: which contacts sit in which layer ────────────────────────────
@@ -274,13 +283,14 @@ async function loadRun(runId, K) {
 // chance 1/K - so it can sit in several layers; a hard partition gives one layer per contact. The
 // Mahalanobis slider keeps the share of each cluster closest to its centroid by the typicality rank
 // (the bundle's diagonal Mahalanobis distance, ranked within the cluster); contacts without a rank stay.
+const typKept = i => !(D.typ && S.typMax < 1) || D.typ[i] === 255 || D.typ[i] / 200 <= S.typMax;
 function members() {
   const K = D.order.length, floor = Math.max(S.minLoad, 1 / Math.max(2, D.K));
   const layers = D.order.map(() => []), byContact = new Map();
   for (const i of (CONTACTS.cohorts[D.run.cohort_id] || [])) {
     const L = D.labels && D.labels[i];
     if (!Array.isArray(L) || !L.length) continue;
-    if (D.typ && S.typMax < 1) { const tv = D.typ[i]; if (tv !== 255 && tv / 200 > S.typMax) continue; }
+    if (!typKept(i)) continue;
     const hits = [];
     if (D.G) {
       D.order.forEach((c, p) => { const g = D.G(i, c); if (g != null && g > 0 && g >= floor) hits.push({ p, g }); });
@@ -307,14 +317,13 @@ const layerPos = p => layerPosK(p, LAYERS.length, S.t);
 // want to see the left of the brain in every orientation and rotation; the brain must not rotate as I rotate
 // the exploded view"): the brains share one orientation, the camera's times the chosen side's, set every
 // frame, so a turn of the view turns the arrangement on the ring and never a brain. With both sides on
-// (key b) a second brain stands to the right of each, showing the opposite side.
+// (key b) a second brain stands to the right of each, showing the other hemisphere.
 const VIEWS = {                              // [where the viewer stands, in brain coordinates], [what is up]
   oblique: [[-1, 0.6, 0.7], [0, 0, 1]], obliqueR: [[1, 0.6, 0.7], [0, 0, 1]],
   left: [[-1, 0, 0], [0, 0, 1]], right: [[1, 0, 0], [0, 0, 1]],
   top: [[0, 0, 1], [0, 1, 0]], bottom: [[0, 0, -1], [0, 1, 0]],
   front: [[0, 1, 0], [0, 0, 1]], back: [[0, -1, 0], [0, 0, 1]],
 };
-const OPPOSITE = { oblique: "obliqueR", obliqueR: "oblique", left: "right", right: "left", top: "bottom", bottom: "top", front: "back", back: "front" };
 function viewQuaternion(name) {              // brain axes -> camera axes for that viewer
   const [d, u] = VIEWS[name], z = new THREE.Vector3(...d).normalize();
   const x = new THREE.Vector3(...u).cross(z).normalize(), y = z.clone().cross(x);
@@ -351,91 +360,125 @@ function brainMatrices(im, brain) {          // the contacts' matrices, a hidden
   im.userData.mats.forEach((m, n) => im.setMatrixAt(n, shown(CONTACTS.hemi[im.userData.hits[n].i], brain) ? m : ZERO));
   im.instanceMatrix.needsUpdate = true;
 }
-function applyHemis() {                      // the hemisphere each brain shows: ghost, contacts, regions
+function applyHemis() {                      // the hemisphere each brain shows: ghost, contacts, ROI patches and borders
   const B = brains();
   for (const L of LAYERS) B.forEach((brain, b) => {
     const s = b ? "2" : "";
     L["ghostL" + s].visible = brain.hemi !== "rh"; L["ghostR" + s].visible = brain.hemi !== "lh";
     for (const im of L["meshes" + s]) brainMatrices(im, brain);
-    if (L["rmesh" + s]) regionMatrices(L["rmesh" + s], brain);
+    for (const h of ["lh", "rh"]) {
+      const on = shown(h, brain);
+      L["fill" + s][h].visible = on && S.roi === "fill";
+      L["line" + s][h].visible = on && S.roi === "outline";
+    }
   });
 }
 
-// ── the 14 ROIs (key r): ellipsoids on every brain ───────────────
-// rois.json (Lora's ROIs, hippocampus and amygdala in medial temporal): per ROI and hemisphere the centre, the three principal axes and the
-// SD along each, over the region's pial vertices; drawn as an ellipsoid of REGION_SD SDs, one colour per region
-const regionColour = k => new THREE.Color().setHSL((k * 0.618034) % 1, 0.72, 0.46, THREE.SRGBColorSpace);
-const roiColour = (r, k) => r.colour ? new THREE.Color().setRGB(r.colour[0] / 255, r.colour[1] / 255, r.colour[2] / 255, THREE.SRGBColorSpace)
-                                     : regionColour(k);                    // the region figure's colour where the JSON has one
-// the ellipsoid fades from its centre to its rim (Lora, 2026-12-07: "more transparent as r grows from the
-// centre"): the alpha is scaled by how squarely the surface faces the viewer - 1 at the centre of the blob on
-// screen, 0 at its silhouette - which is what a cloud densest at its centre looks like from any side
-function regionMaterial() {
-  const mat = new THREE.MeshPhongMaterial({ transparent: true, opacity: REGION_ALPHA, depthWrite: false, side: THREE.DoubleSide, shininess: 4 });
-  mat.onBeforeCompile = sh => {
-    sh.fragmentShader = sh.fragmentShader.replace("#include <opaque_fragment>",
-      `float facing = abs(dot(normalize(normal), normalize(vViewPosition)));
-       gl_FragColor = vec4(outgoingLight, diffuseColor.a * pow(facing, ${REGION_FADE.toFixed(1)}));`);
-  };
-  return mat;
-}
-function regionMatrices(im, brain) {         // the ellipsoids' matrices, a switched-off region or a hidden hemisphere scaled away
-  im.userData.mats.forEach((m, n) => im.setMatrixAt(n,
-    S.regionOn[im.userData.region[n]] === false || !shown(im.userData.hemi[n], brain) ? ZERO : m));
-  im.instanceMatrix.needsUpdate = true;
-}
-function regionMesh() {
-  const ids = Object.keys(REGIONS.regions), names = [], mats = [], region = [], hemi = [];
-  const im = new THREE.InstancedMesh(SPHERE, regionMaterial(), ids.length * 2);
-  const basis = new THREE.Matrix4(), sc = new THREE.Matrix4(), tr = new THREE.Matrix4();
-  let n = 0;
-  ids.forEach((id, k) => {
-    const r = REGIONS.regions[id];
-    for (const h of ["lh", "rh"]) {
-      const H = r[h]; if (!H) continue;
-      const [a0, a1, a2] = H.axes_mm.map(v => new THREE.Vector3(...v).normalize());
-      basis.makeBasis(a0, a1, a2); sc.makeScale(...H.sd_mm.map(s => s * REGION_SD)); tr.makeTranslation(...H.centre_mm);
-      mats.push(new THREE.Matrix4().copy(tr).multiply(basis).multiply(sc)); region.push(k); hemi.push(h);
-      im.setColorAt(n, roiColour(r, k)); names.push(`${k + 1} · ${r.name} · ${h}`); n++;
+// ── the 14 ROIs on the cortex (key r, key o) ─────────────────────────────────
+// (Lora, 2026-12-10: "ROIs not as spheres but as outlines of the region, like the cluster visualizer, with the
+// option of just the outline"). Every ghost vertex carries its ROI and its ring (make_ghost_roi.py). The patch
+// of a ROI is the ghost's triangles whose three corners are in it, lifted ROI_LIFT mm off the cortex along the
+// normal, in the ROI's colour at the ring's alpha - the visualizer's balloons; its border is the edges where the
+// ROI ends. One geometry per hemisphere, shared by every brain; a switched-off ROI leaves both.
+const roiColour = r => new THREE.Color().setRGB(r.colour[0] / 255, r.colour[1] / 255, r.colour[2] / 255, THREE.SRGBColorSpace);
+const fillMat = new THREE.MeshPhongMaterial({ vertexColors: true, transparent: true, depthWrite: false, shininess: 5 });
+fillMat.onBeforeCompile = sh => {            // the alpha per vertex (the ring) rides on an attribute
+  sh.vertexShader = sh.vertexShader.replace("#include <common>", "attribute float alpha; varying float vAlpha;\n#include <common>")
+    .replace("#include <begin_vertex>", "#include <begin_vertex>\nvAlpha = alpha;");
+  sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "varying float vAlpha;\n#include <common>")
+    .replace("#include <opaque_fragment>", "gl_FragColor = vec4(outgoingLight, diffuseColor.a * vAlpha);");
+};
+const lineMat = new THREE.LineBasicMaterial({ vertexColors: true, transparent: true, opacity: 0.95 });
+function roiBuild(h) {                       // the patches and borders of one hemisphere, every ROI (filtered by roiRefresh)
+  const g = GHOST[h], pos = g.attributes.position.array, nor = g.attributes.normal.array, idx = g.index.array, n = pos.length / 3;
+  const { id, ring } = GHOST.roi[h], cols = [null, ...Object.values(ROIS.regions).map(roiColour)];
+  const lifted = new Float32Array(pos.length), color = new Float32Array(pos.length), alpha = new Float32Array(n);
+  for (let v = 0; v < n; v++) {
+    for (let c = 0; c < 3; c++) lifted[3 * v + c] = pos[3 * v + c] + nor[3 * v + c] * ROI_LIFT;
+    const k = id[v];
+    if (k && cols[k]) { color[3 * v] = cols[k].r; color[3 * v + 1] = cols[k].g; color[3 * v + 2] = cols[k].b; alpha[v] = ROI_ALPHA[ring[v]] ?? ROI_ALPHA[2]; }
+  }
+  const tris = [], cls = new Uint8Array(idx.length / 3), edgeMap = new Map();
+  for (let t = 0; t < idx.length; t += 3) {
+    const a = idx[t], b = idx[t + 1], c = idx[t + 2], k = id[a];
+    const same = k > 0 && id[b] === k && id[c] === k;
+    cls[t / 3] = same ? k : 0;
+    if (same) tris.push(a, b, c, k);
+    for (const [u, w] of [[a, b], [b, c], [c, a]]) {
+      const key = u < w ? u * n + w : w * n + u, e = edgeMap.get(key);
+      if (e) e.push(same ? k : 0); else edgeMap.set(key, [same ? k : 0]);
     }
-  });
-  im.count = n; im.instanceColor.needsUpdate = true;
-  im.renderOrder = 2; Object.assign(im.userData, { names, mats, region, hemi });
-  return im;
+  }
+  const edges = [];                          // [u, v, ROI on one side, ROI on the other] where the two differ
+  for (const [key, ks] of edgeMap) { const kA = ks[0], kB = ks.length > 1 ? ks[1] : 0; if (kA !== kB) edges.push(Math.floor(key / n), key % n, kA, kB); }
+  const fill = new THREE.BufferGeometry();
+  fill.setAttribute("position", new THREE.BufferAttribute(lifted, 3));
+  fill.setAttribute("normal", g.attributes.normal);
+  fill.setAttribute("color", new THREE.BufferAttribute(color, 3));
+  fill.setAttribute("alpha", new THREE.BufferAttribute(alpha, 1));
+  const line = new THREE.BufferGeometry();
+  line.setAttribute("position", new THREE.BufferAttribute(new Float32Array(edges.length / 4 * 6), 3));
+  line.setAttribute("color", new THREE.BufferAttribute(new Float32Array(edges.length / 4 * 6), 3));
+  return { fill, line, tris, edges, lifted, cols };
 }
-// one region on or off on every brain: F1 to F12 for the first twelve, a click on its legend row for any
-function toggleRegion(k) {
-  if (!REGIONS || k < 0 || k >= S.regionOn.length) return;
+function roiRefresh() {                      // the switched-on ROIs' triangles and borders into the shared geometries
+  for (const h of ["lh", "rh"]) {
+    const R = ROI_GEO[h]; if (!R) continue;
+    const on = k => S.regionOn[k - 1] !== false;
+    const index = [];
+    for (let t = 0; t < R.tris.length; t += 4) if (on(R.tris[t + 3])) index.push(R.tris[t], R.tris[t + 1], R.tris[t + 2]);
+    R.fill.setIndex(index); R.fill.index.needsUpdate = true;
+    const pos = R.line.attributes.position.array, col = R.line.attributes.color.array;
+    let m = 0;
+    for (let e = 0; e < R.edges.length; e += 4) {
+      const kA = R.edges[e + 2], kB = R.edges[e + 3], k = kA && on(kA) ? kA : kB && on(kB) ? kB : 0;
+      if (!k) continue;
+      for (const v of [R.edges[e], R.edges[e + 1]]) {
+        pos[m] = R.lifted[3 * v]; pos[m + 1] = R.lifted[3 * v + 1]; pos[m + 2] = R.lifted[3 * v + 2];
+        col[m] = R.cols[k].r; col[m + 1] = R.cols[k].g; col[m + 2] = R.cols[k].b; m += 3;
+      }
+    }
+    R.line.setDrawRange(0, m / 3);
+    R.line.attributes.position.needsUpdate = true; R.line.attributes.color.needsUpdate = true;
+  }
+}
+async function roiReady() {                  // rois.json and the two hemispheres' geometries, once
+  if (!ROIS) {
+    ROIS = await fetchJSON(ROIS_JSON);
+    S.regionOn = Object.keys(ROIS.regions).map(() => true);
+    for (const h of ["lh", "rh"]) ROI_GEO[h] = roiBuild(h);
+    roiRefresh();
+    // the brains built before the ROIs landed hold empty geometries: give them the real ones
+    for (const L of LAYERS) for (const s of ["", "2"]) for (const h of ["lh", "rh"]) {
+      L["fill" + s][h].geometry = ROI_GEO[h].fill; L["line" + s][h].geometry = ROI_GEO[h].line;
+    }
+  }
+}
+function roiLegend() {
+  const lg = $("reglegend");
+  lg.classList.toggle("on", S.roi !== "off" && !!ROIS);
+  $("roiBtn").classList.toggle("on", S.roi !== "off");
+  $("outlineBtn").classList.toggle("on", S.roi === "outline");
+  if (S.roi === "off" || !ROIS) return;
+  lg.innerHTML = Object.entries(ROIS.regions).map(([id, r], k) =>
+    `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this ROI on or off"><span class="sw" style="background:${cssOf(roiColour(r))}"></span>` +
+    `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
+    `<div class="small">${S.roi === "fill" ? "each ROI's patch of cortex, strongest at its centre (the visualizer's balloons)" : "each ROI's border on the cortex"}; F1 to F12 or a click switch one ROI</div>`;
+  lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
+}
+async function setRoi(mode) {                // "off" | "fill" | "outline"
+  if (mode !== "off") { try { await roiReady(); } catch (e) { console.error(e); mode = "off"; } }
+  S.roi = mode;
+  applyHemis(); roiLegend();
+}
+const toggleRoi = () => setRoi(S.roi === "off" ? "fill" : "off");                      // key r
+const toggleOutline = () => setRoi(S.roi === "outline" ? "fill" : "outline");          // key o
+function toggleRegion(k) {                   // one ROI on or off on every brain: F1 to F12, or a click on its legend row
+  if (!ROIS || k < 0 || k >= S.regionOn.length) return;
   S.regionOn[k] = !S.regionOn[k];
-  applyHemis();
+  roiRefresh();
   const row = document.querySelector(`#reglegend div[data-k="${k}"]`);
   if (row) row.classList.toggle("off", !S.regionOn[k]);
-}
-function applyRegions() {                    // add or drop the ellipsoids on every brain; the legend follows
-  for (const L of LAYERS) for (const side of ["", "2"]) {
-    const key = "rmesh" + side, grp = L["group" + side];
-    if (L[key]) { grp.remove(L[key]); L[key].dispose(); L[key].material.dispose(); L[key] = null; }
-    if (S.regions && REGIONS) { L[key] = regionMesh(); grp.add(L[key]); }
-  }
-  applyHemis();
-  $("regionsBtn").classList.toggle("on", S.regions);
-  const lg = $("reglegend");
-  lg.classList.toggle("on", S.regions && !!REGIONS);
-  if (S.regions && REGIONS) {
-    lg.innerHTML = Object.entries(REGIONS.regions).map(([id, r], k) =>
-      `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this region on or off"><span class="sw" style="background:${cssOf(roiColour(r, k))}"></span>` +
-      `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
-      `<div class="small">ellipsoids of ${REGION_SD} SD of each ROI's points on fsaverage (hippocampus and amygdala in medial temporal), both hemispheres; F1 to F12 or a click switch one region</div>`;
-    lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
-  }
-}
-async function toggleRegions() {
-  S.regions = !S.regions;
-  if (S.regions && !REGIONS) {
-    try { REGIONS = await fetchJSON(REGIONS_JSON); S.regionOn = Object.keys(REGIONS.regions).map(() => true); }
-    catch (e) { console.error(e); S.regions = false; }
-  }
-  applyRegions();
 }
 function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); applyHemis(); placeLayers(); }
 
@@ -447,36 +490,44 @@ function clearLayers() {
     const grp = L["group" + side]; scene.remove(grp);
     L["ghostMat" + side].dispose();
     for (const m of L["meshes" + side]) { m.dispose(); m.material.dispose(); }
-    const rm = L["rmesh" + side]; if (rm) { rm.dispose(); rm.material.dispose(); }
   }
   LAYERS = [];
   if (LINKS) { scene.remove(LINKS); LINKS.geometry.dispose(); LINKS = null; }
   for (const h of HILITE) h.visible = false;
   $("labels").innerHTML = ""; $("leads").innerHTML = "";
 }
-// one brain of a layer: the ghost, both hemispheres, and the cluster's contacts, solid where the lead is
-// clear and faint (one translucent mesh) where it is not
+// one brain of a layer: the ghost, both hemispheres, the ROI patches and borders (shared geometries), and the
+// cluster's contacts, solid where the lead is clear and faint (one translucent mesh) where it is not. The
+// Encodings switches (2026-12-10): size = the Mahalanobis rank, colour and transparency = the loading, each
+// on or off; off = one size, one colour
 function brainGroup(hits, hue, idx, tmp) {
   const group = new THREE.Group();
   const ghostMat = new THREE.MeshPhongMaterial({ color: 0xcdc6be, transparent: true, opacity: 0.03, depthWrite: false, shininess: 40 });
   const ghostL = new THREE.Mesh(GHOST.lh, ghostMat), ghostR = new THREE.Mesh(GHOST.rh, ghostMat);
   ghostL.renderOrder = ghostR.renderOrder = 0;
   group.add(ghostL, ghostR);
+  const fill = {}, line = {};
+  for (const h of ["lh", "rh"]) {
+    const R = ROI_GEO[h];
+    fill[h] = new THREE.Mesh(R ? R.fill : new THREE.BufferGeometry(), fillMat); fill[h].renderOrder = 1; fill[h].visible = false; fill[h].userData.hemi = h;
+    line[h] = new THREE.LineSegments(R ? R.line : new THREE.BufferGeometry(), lineMat); line[h].renderOrder = 3; line[h].visible = false;
+    group.add(fill[h], line[h]);
+  }
   const mats = [];
-  const solid = hits.filter(h => h.g === null || leadOf(h.g, D.K) >= LEAD_GREY);
-  const faint = hits.filter(h => h.g !== null && leadOf(h.g, D.K) < LEAD_GREY);
+  const faintOf = h => S.loadOn && h.g !== null && leadOf(h.g, D.K) < LEAD_GREY;
+  const solid = hits.filter(h => !faintOf(h)), faint = hits.filter(faintOf);
   const meshes = [];
-  for (const [list, mat, order] of [[solid, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), 1],
+  for (const [list, mat, order] of [[solid, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), 2],
                                      [faint, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333, transparent: true, opacity: 0.45, depthWrite: false }), 2]]) {
     if (!list.length) continue;
     const im = new THREE.InstancedMesh(SPHERE, mat, list.length);
     im.renderOrder = order;
     im.userData.hits = list; im.userData.faint = list === faint;
     list.forEach((h, n) => {
-      const lead = h.g === null ? null : leadOf(h.g, D.K), gl = lead === null ? 1 : glOf(lead);
+      const lead = h.g === null ? null : leadOf(h.g, D.K), gl = lead === null || !S.loadOn ? 1 : glOf(lead);
       const tv = D.typ ? D.typ[h.i] : null;
       // the copies of one contact coincide at rest: the strongest is the largest, so it is the one seen
-      const r = radiusOf(tv, lead) * (1 - 0.06 * h.rank);
+      const r = (S.sizeOn ? radiusOf(tv, lead) : 1.73) * (1 - 0.06 * h.rank);
       const [x, y, z] = CONTACTS.xyz[h.i];
       tmp.position.set(x, y, z); tmp.scale.setScalar(r); tmp.updateMatrix();
       im.setMatrixAt(n, tmp.matrix); mats.push(tmp.matrix.clone());
@@ -488,7 +539,7 @@ function brainGroup(hits, hue, idx, tmp) {
     group.add(im); meshes.push(im);
   }
   scene.add(group);
-  return { group, ghostMat, ghostL, ghostR, meshes };
+  return { group, ghostMat, ghostL, ghostR, fill, line, meshes };
 }
 function build() {
   clearLayers();
@@ -498,7 +549,7 @@ function build() {
   const idx = patientIndex(), tmp = new THREE.Object3D();
   layers.forEach((hits, p) => {
     const hue = hueOf(p, K);
-    const A = brainGroup(hits, hue, idx, tmp), B = brainGroup(hits, hue, idx, tmp);   // the brain, and its other side (key b)
+    const A = brainGroup(hits, hue, idx, tmp), B = brainGroup(hits, hue, idx, tmp);   // the brain, and its other hemisphere (key b)
     B.group.visible = S.pair;
     // the label: cluster, members, the patient holding most (a star over half), the three largest regions
     const pat = {}, reg = {};
@@ -523,8 +574,8 @@ function build() {
     lead.innerHTML = `<line stroke="#9a9a9a" stroke-width="1"/><circle r="3" fill="#9a9a9a"/>`;
     $("leads").appendChild(lead);
     LAYERS.push({ p, hue, n: hits.length, lab, lead, regions, ui: null,
-                  group: A.group, ghostMat: A.ghostMat, ghostL: A.ghostL, ghostR: A.ghostR, meshes: A.meshes, rmesh: null,
-                  group2: B.group, ghostMat2: B.ghostMat, ghostL2: B.ghostL, ghostR2: B.ghostR, meshes2: B.meshes, rmesh2: null,
+                  group: A.group, ghostMat: A.ghostMat, ghostL: A.ghostL, ghostR: A.ghostR, fill: A.fill, line: A.line, meshes: A.meshes,
+                  group2: B.group, ghostMat2: B.ghostMat, ghostL2: B.ghostL, ghostR2: B.ghostR, fill2: B.fill, line2: B.line, meshes2: B.meshes,
                   text: `#${p + 1} · cluster ${D.order[p]} · ${hits.length} contacts` + (top ? ` · ${top[0]} ${share}%${share > 50 ? " ★" : ""}` : "") });
   });
   // the lines between the copies of a contact that sits in several layers: positions follow the separation,
@@ -539,7 +590,7 @@ function build() {
   LINKS.renderOrder = 3;
   scene.add(LINKS);
   applyIso();
-  applyRegions();
+  applyHemis();
   note();
   placeLayers();
   drawCentroids();
@@ -604,36 +655,40 @@ function applyIso() {
 function note() {
   const n = D.byContact.size, copies = [...D.byContact.values()].reduce((s, h) => s + h.length, 0);
   $("note").innerHTML = `${n} contacts drawn, ${copies} memberships${D.G ? "" : " (hard partition: one layer per contact)"}. ` +
-    `A contact belongs to every cluster its loading reaches (the minimum, at least chance 1/K). Colour = how clearly it belongs ` +
-    `(its loading's lead; faint below ${LEAD_GREY}); size = how typical it is of the cluster. Pull the layers apart to see the shared ones.`;
+    `A contact belongs to every cluster its loading reaches (the minimum, at least chance 1/K). ` +
+    (S.loadOn ? `Colour = how clearly it belongs (its loading's lead; faint below ${LEAD_GREY}); ` : "Colour = the cluster, every contact alike; ") +
+    (S.sizeOn ? "size = how typical it is of the cluster. " : "one size. ") +
+    `The centroids are the mean over the contacts both sliders keep. Pull the layers apart to see the shared ones.`;
   $("typnote").textContent = !D.typ ? "no typicality rank for this run at this K"
     : S.typMax >= 1 ? "every contact; lower it to keep only the share of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster)"
-    : `the ${Math.round(S.typMax * 100)}% of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster); the rest is not drawn`;
+    : `the ${Math.round(S.typMax * 100)}% of each cluster closest to its centroid (diagonal Mahalanobis distance, ranked within the cluster); the rest is not drawn and not in the centroid`;
   $("typMax").disabled = !D.typ;
 }
 
-// ── the centroids (2026-12-07, Lora: "once expanded include the centroid") ───
+// ── the centroids (2026-12-07, Lora: "once expanded include the centroid"; 12-10: "adjustable to the slider
+// values - loading and Mahalanobis change what is in the cluster, thus the centroid") ────────────────────────
 // each layer's label carries the cluster's centroid: the loading-weighted mean of the run's own feature set
-// over the rows whose loading reaches the minimum (members, for a hard partition), as the visualizer draws
-// it - a heatmap of bands x time per condition on RdBu at +/-3 dB, lines for one or two bands. A set without
-// a band x time matrix (gradient, moments) is shown on FALLBACK_REP: the bundles' rows are the same electrodes
+// over the rows the two sliders keep - loading at or above the minimum (at least chance), within the kept
+// share by the Mahalanobis rank; members, for a hard partition - as the visualizer draws it, a heatmap of
+// bands x time per condition on RdBu at +/-3 dB, lines for one or two bands. A set without a band x time
+// matrix (gradient, moments) is shown on FALLBACK_REP: the bundles' rows are the same electrodes
 async function loadCentroidData(v, runId) {
   return once(v + "|" + runId + "|cx", async () => {
     const cen = COHORTS[v].centroids;
     const meta = await once(v + "|" + runId + "|cen", () => fetchJSON(cen + runId + ".json")).catch(() => null);
     if (!meta) return null;
     const index = await once(v + "|cenindex", () => fetchJSON(cen + "index.json")).catch(() => null);
-    let geom = meta, rep = meta.feature_set, shown = null;
+    let geom = meta, rep = meta.feature_set, shownOn = null;
     if (!meta.x_file) {
       const fb = index && index.rows_aligned && index.feature_sets && index.feature_sets[FALLBACK_REP];
       if (!fb) return null;
       geom = { x_file: "x_" + FALLBACK_REP + ".bin", x_sha: fb.sha, x_scale: index.x_scale, n: fb.n, ncond: fb.conds.length, nband: fb.bands.length, nt: fb.nt, conds: fb.conds };
-      rep = FALLBACK_REP; shown = FALLBACK_REP;
+      rep = FALLBACK_REP; shownOn = FALLBACK_REP;
     }
     const X = await once(v + "|x|" + rep, async () => new Int16Array(await fetchBin(cen + geom.x_file + (geom.x_sha ? "?v=" + geom.x_sha : ""))));
     const W = meta.w_file ? await once(v + "|" + runId + "|w", async () => new Uint16Array(await fetchBin(cen + meta.w_file))) : null;
     const unit = (index && index.feature_sets && index.feature_sets[rep] || {}).unit || "dB";
-    return { meta, geom, X, W, unit, shown };
+    return { meta, geom, X, W, unit, shownOn };
   });
 }
 const RDBU = [[103,0,31],[178,24,43],[214,96,77],[244,165,130],[253,219,199],[247,247,247],[209,229,240],[146,197,222],[67,147,195],[33,102,172],[5,48,97]];
@@ -645,18 +700,25 @@ function rdbu_r(t) {
 async function drawCentroids() {
   const v = S.cohort, runId = D.run.id, K = D.K, layers = LAYERS, cd = await loadCentroidData(v, runId);
   if (!D || D.run.id !== runId || LAYERS !== layers) return;      // the run changed meanwhile
+  // the rows the Mahalanobis slider keeps: a row is a contact's through rows.bin; rows with no contact stay
+  const n0 = cd ? cd.geom.n : 0, keptRow = new Uint8Array(n0).fill(1);
+  let cut = 0;
+  if (cd && D.rows && D.typ && S.typMax < 1)
+    for (const i of (CONTACTS.cohorts[D.run.cohort_id] || [])) { const r = D.rows[i]; if (r !== 65535 && r < n0 && !typKept(i)) { keptRow[r] = 0; cut++; } }
   for (const L of layers) {
     const cv = L.lab.querySelector("canvas"), ctx = cv.getContext("2d");
     if (!cd) { cv.height = 14; ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, cv.width, cv.height); ctx.fillStyle = "#777"; ctx.font = "10px sans-serif"; ctx.fillText("no centroid for this feature set", 4, 10); continue; }
     const m = cd.meta, g = cd.geom, n = g.n, nc = g.ncond, nb = g.nband, nt = g.nt, F = nc * nb * nt, j = D.order[L.p];
     const lab = m.labels && m.labels[String(K)], off = cd.W && m.w_offsets ? m.w_offsets[String(K)] : undefined;
     const floor = Math.max(S.minLoad, 1 / K), w = new Float32Array(n);
-    let sw = 0;
+    let sw = 0, rows = 0;
     for (let i = 0; i < n; i++) {
       let wi = 0;
-      if (cd.W && off !== undefined) { const gg = cd.W[off + i * K + j] * m.w_scale; if (gg > 0 && gg >= floor) wi = gg; }
-      else if (lab && lab[i] === j) wi = 1;
-      w[i] = wi; sw += wi;
+      if (keptRow[i]) {
+        if (cd.W && off !== undefined) { const gg = cd.W[off + i * K + j] * m.w_scale; if (gg > 0 && gg >= floor) wi = gg; }
+        else if (lab && lab[i] === j) wi = 1;
+      }
+      w[i] = wi; sw += wi; if (wi) rows++;
     }
     const mean = new Float32Array(F);
     if (sw > 0 && cd.X.length === n * F) {
@@ -687,8 +749,9 @@ async function drawCentroids() {
     for (let c = 1; c < nc; c++) { const x = Math.round(Wd * c / nc) + 0.5; ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, Hd - 12); ctx.stroke(); }
     ctx.fillStyle = "#68727d"; ctx.font = "9px sans-serif"; ctx.textAlign = "center";
     (g.conds || []).forEach((name, c) => ctx.fillText(name, Wd * (c + 0.5) / nc, Hd - 2));
-    cv.title = (sw > 0 ? `centroid: loading-weighted mean over the rows with loading ≥ ${floor.toFixed(2)}, ${cd.unit}, ±${vlim}` : "no row passes the minimum")
-             + (cd.shown ? ` · shown on ${cd.shown} (this set has no band × time matrix)` : "");
+    cv.title = (sw > 0 ? `centroid: loading-weighted mean over ${rows} rows with loading ≥ ${floor.toFixed(2)}` +
+                (S.typMax < 1 ? `, within the ${Math.round(S.typMax * 100)}% most typical` : "") + `, ${cd.unit}, ±${vlim}` : "no row passes the sliders")
+             + (cd.shownOn ? ` · shown on ${cd.shownOn} (this set has no band × time matrix)` : "");
   }
 }
 
@@ -781,7 +844,7 @@ function morphFrom(prev) {
     }
   }
   const mesh = new THREE.InstancedMesh(SPHERE, new THREE.MeshPhongMaterial({ shininess: 30, specular: 0x333333 }), items.length);
-  mesh.renderOrder = 1;
+  mesh.renderOrder = 2;
   const tmp = new THREE.Object3D();
   items.forEach((it, n) => mesh.setColorAt(n, it.col));
   mesh.instanceColor.needsUpdate = true;
@@ -876,12 +939,13 @@ window.addEventListener("keydown", e => {
   else if (e.key === "Escape") { S.iso = null; applyIso(); }
   else if (e.key === "0") setT(0);
   else if (e.key === "1") setT(1);
-  else if (e.key === "r" || e.key === "R") toggleRegions();
+  else if (e.key === "r" || e.key === "R") toggleRoi();
+  else if (e.key === "o" || e.key === "O") toggleOutline();
   else if (e.key === "b" || e.key === "B") togglePair();
-  else if (/^F([1-9]|1[0-2])$/.test(e.key)) {                 // F1 to F12: one region on or off (shown first if needed)
+  else if (/^F([1-9]|1[0-2])$/.test(e.key)) {                 // F1 to F12: one ROI on or off (shown first if needed)
     e.preventDefault();
     const k = Number(e.key.slice(1)) - 1;
-    if (!S.regions) toggleRegions(); else toggleRegion(k);
+    if (S.roi === "off") setRoi("fill"); else toggleRegion(k);
   }
 });
 function setT(t, fromPlay) {
@@ -902,16 +966,17 @@ function hover(e) {
   mouse.set(e.clientX / innerWidth * 2 - 1, -(e.clientY / innerHeight) * 2 + 1);
   ray.setFromCamera(mouse, camera);
   const tip = $("tip");
-  // the contacts first - a region's ellipsoid would otherwise catch the ray before the contacts inside it
+  // the contacts first - a ROI's patch would otherwise catch the ray before the contacts on it
   const meshes = LAYERS.flatMap(L => S.pair ? [...L.meshes, ...L.meshes2] : L.meshes), hit = ray.intersectObjects(meshes, false)[0];
   const i = hit ? hit.object.userData.hits[hit.instanceId].i : null;
   if (i !== S.hover) { S.hover = i; placeLayers(); }
   if (i === null) {
-    const rms = S.regions ? LAYERS.flatMap(L => [L.rmesh, S.pair ? L.rmesh2 : null].filter(Boolean)) : [];
-    const rh = rms.length ? ray.intersectObjects(rms, false)[0] : null;
+    const fills = S.roi === "fill" ? LAYERS.flatMap(L => [L.fill.lh, L.fill.rh, L.fill2.lh, L.fill2.rh].filter(f => f.visible)) : [];
+    const rh = fills.length ? ray.intersectObjects(fills, false)[0] : null;
     if (!rh) { tip.style.display = "none"; return; }
-    tip.innerHTML = `<b>${esc(rh.object.userData.names[rh.instanceId])}</b> · ellipsoid of ${REGION_SD} SD`;
-    tip.style.display = "block"; tip.style.left = `${Math.min(innerWidth - 330, e.clientX + 14)}px`; tip.style.top = `${e.clientY + 14}px`;
+    const k = GHOST.roi[rh.object.userData.hemi].id[rh.face.a], r = ROIS.regions[String(k)];
+    tip.innerHTML = r ? `<b>${k} · ${esc(r.name)}</b> · ${esc(rh.object.userData.hemi)}` : "";
+    tip.style.display = r ? "block" : "none"; tip.style.left = `${Math.min(innerWidth - 330, e.clientX + 14)}px`; tip.style.top = `${e.clientY + 14}px`;
     return;
   }
   const hits = D.byContact.get(i) || [];
@@ -933,10 +998,16 @@ function panel() {
   co.onchange = async () => { S.cohort = co.value; S.runId = COHORTS[S.cohort].run; S.K = COHORTS[S.cohort].K; S.iso = null; await go(true); };
   $("minLoad").oninput = e => { S.minLoad = Number(e.target.value); $("minLoadVal").textContent = S.minLoad.toFixed(2); build(); };   // build draws the centroids too
   $("typMax").oninput = e => { S.typMax = Number(e.target.value) / 100; $("typVal").textContent = `${e.target.value}%`; build(); };
+  $("enc").querySelectorAll("button").forEach(b => b.onclick = () => {
+    const key = b.dataset.e === "size" ? "sizeOn" : "loadOn";
+    S[key] = !S[key]; b.classList.toggle("on", S[key]);
+    build();
+  });
   $("t").oninput = e => setT(Number(e.target.value));
   $("play").onclick = togglePlay;
   $("png").onclick = exportPNG;
-  $("regionsBtn").onclick = toggleRegions;
+  $("roiBtn").onclick = toggleRoi;
+  $("outlineBtn").onclick = toggleOutline;
   $("pairBtn").onclick = togglePair;
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
     S.view = b.dataset.v;                                     // the side every brain shows, whatever the camera does
@@ -1004,7 +1075,7 @@ window.addEventListener("hashchange", () => {        // a hash typed or pasted i
   S.iso = null; go(changed);
 });
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
-window.EXPLODED = { S, CAM, camera, exportPNG, toggleRegions, togglePair, toggleRegion, get D() { return D; }, get LAYERS() { return LAYERS; } };   // for the console
+window.EXPLODED = { S, CAM, camera, exportPNG, setRoi, toggleRegion, togglePair, get D() { return D; }, get LAYERS() { return LAYERS; }, get ROI_GEO() { return ROI_GEO; } };   // for the console
 </script>
 </body>
 </html>

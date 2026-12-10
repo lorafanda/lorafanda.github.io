@@ -29,6 +29,23 @@
   #reglegend div[data-k] { cursor:pointer; }
   #reglegend div.off { opacity:.4; }
   #reglegend b { color:#9aa0a6; font-weight:600; margin-right:4px; }
+  /* the ROI histogram of the zoomed cluster */
+  #roipanel { position:fixed; top:14px; right:14px; width:320px; display:none; background:#1f2126; color:#e8e8ea; border-radius:10px;
+    padding:12px 14px 12px; box-shadow:0 6px 24px rgba(0,0,0,.35); z-index:5; font-size:12px; max-height:calc(100vh - 28px); overflow:auto; }
+  #roipanel.on { display:block; }
+  #roipanel h2 { font-size:13px; margin:0 0 2px; }
+  #roipanel .sub { color:#9aa0a6; font-size:11px; margin-bottom:8px; line-height:1.35; }
+  #roipanel .row { display:grid; grid-template-columns:104px 1fr 34px; gap:6px; align-items:center; margin:3px 0; }
+  #roipanel .row .nm { font-size:11px; color:#cfd2d6; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  #roipanel .row.sig .nm { color:#fff; font-weight:600; }
+  #roipanel .bar { position:relative; height:12px; background:#2a2d33; border-radius:3px; }
+  #roipanel .bar i { position:absolute; top:0; bottom:0; left:0; border-radius:3px; opacity:.5; }
+  #roipanel .row.sig .bar i { opacity:1; }
+  #roipanel .bar u { position:absolute; top:5px; height:2px; background:#e8e8ea; opacity:.75; }
+  #roipanel .bar s { position:absolute; top:-2px; bottom:-2px; width:2px; background:#ffd166; }
+  #roipanel .pct { text-align:right; font-variant-numeric:tabular-nums; color:#cfd2d6; }
+  #roipanel .row.sig .pct { color:#fff; }
+  #roipanel .key { color:#9aa0a6; font-size:10.5px; margin-top:8px; line-height:1.4; }
   /* the layer labels: light grey like the glass brain, at the window's border, a leader line to their brain */
   .lab { position:fixed; width:220px; box-sizing:border-box; transform:translate(-50%, -50%); background:#ececec; color:#222;
     border-radius:8px; padding:6px 9px 7px; font-size:12px; cursor:pointer; z-index:4; box-shadow:0 2px 8px rgba(0,0,0,.18);
@@ -81,6 +98,7 @@
   <div class="segs" id="overlays">
     <button id="roiBtn" title="the 14 ROIs as patches on the cortex of every brain, as the cluster visualizer's balloons (key r)">ROIs</button>
     <button id="outlineBtn" title="the ROIs as their borders only (key o)">outline</button>
+    <button id="sigBtn" title="only the ROIs significant in each cluster, on that cluster's brain: enriched in colour, depleted in grey (19_region_bars, patient bootstrap)">significant</button>
     <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
   </div>
   <div id="reglegend"></div>
@@ -99,8 +117,9 @@
   <div id="note">—</div>
 </div>
 <div id="labels"></div>
+<div id="roipanel"></div>
 <div id="tip"></div>
-<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the ring · <b>play</b> loops · <b>PNG</b> saves</div>
+<div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>significant</b> only a cluster's own · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the ring · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
 <script type="module">
@@ -167,12 +186,13 @@ function mixGrey(col, gl) {                // the colour, pulled towards GREY as
 
 // ── state ────────────────────────────────────────────────────────────────────
 const S = { cohort: "v19", runId: COHORTS.v19.run, K: COHORTS.v19.K, minLoad: 0, typMax: 1, sizeOn: true, loadOn: true,
-            t: 0, links: "hover", colour: "cluster", view: "oblique", pair: false, roi: "off", regionOn: [],
+            t: 0, links: "hover", colour: "cluster", view: "oblique", pair: false, roi: "off", sig: false, regionOn: [],
             iso: null, zoom: null, hover: null, play: null };
 const ZOOM = { a: 0 };                                     // how far the camera has flown into the zoomed cluster, 0 ring .. 1 one brain
 let C = null;                                              // the cohort's paths (COHORTS[S.cohort])
 let M = null, CONTACTS = null, ORDER = null, GHOST = { roi: {} };   // manifest, contacts, figure order, ghost geometries (+ the ROI per vertex)
 let ROIS = null, ROI_GEO = {};                             // rois.json; per hemisphere the ROI patches and borders on the ghost
+let BARS = null;                                           // the cohort's roi_bars.json (19_region_bars --rois --all-k), or null
 let D = null;                                              // the run on screen (loadRun)
 let LAYERS = [];                                           // one per cluster in figure order (build)
 let LINKS = null, HILITE = [], MORPH = null;               // the lines between copies; the hover rings; a K / run change in flight
@@ -252,10 +272,11 @@ const runOf = id => M.runs.find(r => r.id === id);
 async function loadCohort(v) {
   C = COHORTS[v];
   $("vizlink").href = `cluster_visualizer_${v}.html`;       // the same cohort's cluster visualizer
-  [M, CONTACTS, ORDER] = await Promise.all([
+  [M, CONTACTS, ORDER, BARS] = await Promise.all([
     once(v + "|manifest", () => fetchJSON(C.bundle + "manifest.json")),
     once(v + "|contacts", () => fetchJSON(C.bundle + "contacts.json")),
-    once(v + "|order", () => fetchJSON(C.order).catch(() => null))]);
+    once(v + "|order", () => fetchJSON(C.order).catch(() => null)),
+    once(v + "|bars", () => fetchJSON(C.bundle + "roi_bars.json").catch(() => null))]);
 }
 
 // everything the page needs for one run at one K: labels per contact, the full loadings G(i, j) where the
@@ -374,11 +395,98 @@ function applyHemis() {                      // the hemisphere each brain shows:
     L["ghostL" + s].visible = brain.hemi !== "rh"; L["ghostR" + s].visible = brain.hemi !== "lh";
     for (const im of L["meshes" + s]) brainMatrices(im, brain);
     for (const h of ["lh", "rh"]) {
-      const on = shown(h, brain);
+      const on = shown(h, brain), G = sigGeo(L, h) || ROI_GEO[h];
+      if (G) { L["fill" + s][h].geometry = G.fill; L["line" + s][h].geometry = G.line; }
       L["fill" + s][h].visible = on && S.roi === "fill";
       L["line" + s][h].visible = on && S.roi === "outline";
     }
   });
+}
+
+// ── the ROI bars of a cluster (2026-12-10): 19_region_bars --rois --all-k, through roi_bars.json ─────────
+// per run, K and cluster: the share of the cluster's argmax members in each ROI, its 95 % patient-bootstrap
+// interval and the cohort's share; enriched = the interval above the cohort share, depleted = below
+function barsOf(p) {
+  if (!BARS || !D) return null;
+  const e = BARS.runs[D.run.id] && BARS.runs[D.run.id][String(D.K)], c = e && e.clusters[String(D.order[p])];
+  if (!c) return null;
+  const enriched = [], depleted = [];
+  BARS.rois.forEach((name, k) => {
+    if (c.lo[k] == null) return;
+    if (c.lo[k] > BARS.cohort_percent[k]) enriched.push(k + 1);
+    else if (c.hi[k] < BARS.cohort_percent[k]) depleted.push(k + 1);
+  });
+  return { entry: e, c, enriched, depleted };
+}
+// the significant subset of the ROI geometry for one cluster's brain: its enriched ROIs in colour, its
+// depleted ones in grey, the others gone; cached per layer and hemisphere by run, K and the ROI switches
+function sigGeo(L, h) {
+  if (!S.sig || !ROI_GEO[h] || !ROIS) return null;
+  const b = barsOf(L.p);
+  const on = new Set(b ? [...b.enriched, ...b.depleted].filter(k => S.regionOn[k - 1] !== false) : []);
+  const grey = new Set(b ? b.depleted : []);
+  const key = `${D.run.id}|${D.K}|${D.order[L.p]}|${[...on].join(",")}|${[...grey].join(",")}`;
+  L.sigKey = L.sigKey || {}; L.sigGeos = L.sigGeos || {};
+  if (L.sigKey[h] === key) return L.sigGeos[h];
+  const R = ROI_GEO[h], fill = new THREE.BufferGeometry();
+  fill.setAttribute("position", R.fill.attributes.position); fill.setAttribute("normal", R.fill.attributes.normal); fill.setAttribute("alpha", R.fill.attributes.alpha);
+  let color = R.fill.attributes.color;
+  if (grey.size) {
+    const c = new Float32Array(color.array), id = GHOST.roi[h].id;
+    for (let v = 0; v < id.length; v++) if (grey.has(id[v])) c[3 * v] = c[3 * v + 1] = c[3 * v + 2] = 0.5;
+    color = new THREE.BufferAttribute(c, 3);
+  }
+  fill.setAttribute("color", color);
+  const index = [];
+  for (let t = 0; t < R.tris.length; t += 4) if (on.has(R.tris[t + 3])) index.push(R.tris[t], R.tris[t + 1], R.tris[t + 2]);
+  fill.setIndex(index);
+  const pos = [], col = [];
+  for (let e = 0; e < R.edges.length; e += 4) {
+    const kA = R.edges[e + 2], kB = R.edges[e + 3], k = on.has(kA) ? kA : on.has(kB) ? kB : 0;
+    if (!k) continue;
+    const g = grey.has(k);
+    for (const v of [R.edges[e], R.edges[e + 1]]) {
+      pos.push(R.lifted[3 * v], R.lifted[3 * v + 1], R.lifted[3 * v + 2]);
+      col.push(g ? 0.5 : R.cols[k].r, g ? 0.5 : R.cols[k].g, g ? 0.5 : R.cols[k].b);
+    }
+  }
+  const line = new THREE.BufferGeometry();
+  line.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pos), 3));
+  line.setAttribute("color", new THREE.BufferAttribute(new Float32Array(col), 3));
+  if (L.sigGeos[h]) { L.sigGeos[h].fill.dispose(); L.sigGeos[h].line.dispose(); }
+  L.sigKey[h] = key; L.sigGeos[h] = { fill, line };
+  return L.sigGeos[h];
+}
+async function toggleSig() {
+  S.sig = !S.sig; $("sigBtn").classList.toggle("on", S.sig);
+  if (S.sig && S.roi === "off") await setRoi("fill"); else { applyHemis(); roiLegend(); }
+}
+// the histogram panel of the zoomed cluster
+function roiPanel() {
+  const P = $("roipanel");
+  if (S.zoom === null || !LAYERS[S.zoom] || !D) { P.classList.remove("on"); return; }
+  const L = LAYERS[S.zoom], b = barsOf(S.zoom);
+  P.classList.add("on");
+  if (!b) {
+    P.innerHTML = `<h2>${esc(L.text)}</h2><div class="sub">${BARS ? "no ROI bars for this run at this K" : "no ROI bars for this cohort"} ` +
+      `(member_measures/19_region_bars.py --rois --all-k on its cache, then make_roi_bars_json.py).</div>`;
+    return;
+  }
+  const c = b.c, names = BARS.rois, top = Math.max(1, ...names.map((_, k) => Math.max(c.hi[k] || 0, BARS.cohort_percent[k])));
+  const rows = names.map((name, k) => {
+    const r = ROIS && ROIS.regions[String(k + 1)], colr = r ? cssOf(roiColour(r)) : "#888";
+    const pct = c.pct[k], lo = c.lo[k], hi = c.hi[k], coh = BARS.cohort_percent[k];
+    if (pct == null) return "";
+    const en = b.enriched.includes(k + 1), de = b.depleted.includes(k + 1), w = v => `${(100 * v / top).toFixed(1)}%`;
+    return `<div class="row${en || de ? " sig" : ""}" title="${esc(name)}: ${pct}% of the cluster's members [${lo}, ${hi}] · cohort ${coh}%${en ? " · enriched" : de ? " · depleted" : ""}">` +
+      `<span class="nm">${en ? "▲ " : de ? "▼ " : ""}${esc(name)}</span>` +
+      `<span class="bar"><i style="width:${w(pct)};background:${de ? "#8d969e" : colr}"></i><u style="left:${w(lo)};width:${w(Math.max(0, hi - lo))}"></u><s style="left:${w(coh)}"></s></span>` +
+      `<span class="pct">${Math.round(pct)}%</span></div>`;
+  }).join("");
+  P.innerHTML = `<h2>${esc(L.text)}</h2>` +
+    `<div class="sub">share of the cluster's ${c.n} argmax members in each ROI, with its 95 % patient-bootstrap interval; the yellow tick is the cohort's share. ` +
+    `▲ enriched (interval above it), ▼ depleted (below)${b.entry.passes ? "" : " · this partition FAILS the 50 % one-patient rule"}.</div>` + rows +
+    `<div class="key">19_region_bars.py --rois --all-k on ${esc(BARS.cache || S.cohort)}; the bars are for the argmax members at this K, not the sliders' selection.</div>`;
 }
 
 // ── the 14 ROIs on the cortex (key r, key o) ─────────────────────────────────
@@ -470,7 +578,8 @@ function roiLegend() {
   lg.innerHTML = Object.entries(ROIS.regions).map(([id, r], k) =>
     `<div data-k="${k}" class="${S.regionOn[k] === false ? "off" : ""}" title="click: this ROI on or off"><span class="sw" style="background:${cssOf(roiColour(r))}"></span>` +
     `<b>${k < 12 ? "F" + (k + 1) : k + 1}</b>${esc(r.name)}</div>`).join("") +
-    `<div class="small">${S.roi === "fill" ? "each ROI's patch of cortex, strongest at its centre (the visualizer's balloons)" : "each ROI's border on the cortex"}; F1 to F12 or a click switch one ROI</div>`;
+    `<div class="small">${S.roi === "fill" ? "each ROI's patch of cortex, strongest at its centre (the visualizer's balloons)" : "each ROI's border on the cortex"}` +
+    `${S.sig ? "; significant only: each brain keeps the ROIs enriched in its cluster (in colour) or depleted (grey) by the 19_region_bars bootstrap" : ""}; F1 to F12 or a click switch one ROI</div>`;
   lg.querySelectorAll("div[data-k]").forEach(d => d.onclick = () => toggleRegion(Number(d.dataset.k)));
 }
 async function setRoi(mode) {                // "off" | "fill" | "outline"
@@ -483,13 +592,13 @@ const toggleOutline = () => setRoi(S.roi === "outline" ? "fill" : "outline");   
 function toggleRegion(k) {                   // one ROI on or off on every brain: F1 to F12, or a click on its legend row
   if (!ROIS || k < 0 || k >= S.regionOn.length) return;
   S.regionOn[k] = !S.regionOn[k];
-  roiRefresh();
+  roiRefresh(); if (S.sig) applyHemis();
   const row = document.querySelector(`#reglegend div[data-k="${k}"]`);
   if (row) row.classList.toggle("off", !S.regionOn[k]);
 }
 function zoomTo(p) {                        // p = a layer to fly into, null = back to the ring; the zoomed cluster stands alone
   S.zoom = p; S.iso = p;
-  applyIso();
+  applyIso(); roiPanel();
 }
 function togglePair() { S.pair = !S.pair; $("pairBtn").classList.toggle("on", S.pair); applyHemis(); placeLayers(); }
 
@@ -605,6 +714,7 @@ function build() {
   note();
   placeLayers();
   drawCentroids();
+  roiPanel();
 }
 function placeLayers() {
   if (!LINKS) return;
@@ -1024,6 +1134,7 @@ function panel() {
   $("png").onclick = exportPNG;
   $("roiBtn").onclick = toggleRoi;
   $("outlineBtn").onclick = toggleOutline;
+  $("sigBtn").onclick = toggleSig;
   $("pairBtn").onclick = togglePair;
   $("views").querySelectorAll("button").forEach(b => b.onclick = () => {
     S.view = b.dataset.v;                                     // the side every brain shows, whatever the camera does
@@ -1091,7 +1202,7 @@ window.addEventListener("hashchange", () => {        // a hash typed or pasted i
   S.iso = null; go(changed);
 });
 boot().catch(e => { console.error(e); $("status").textContent = "Could not load: " + e; });
-window.EXPLODED = { S, CAM, camera, exportPNG, setRoi, toggleRegion, togglePair, zoomTo, get D() { return D; }, get LAYERS() { return LAYERS; }, get ROI_GEO() { return ROI_GEO; } };   // for the console
+window.EXPLODED = { S, CAM, camera, exportPNG, setRoi, toggleRegion, togglePair, zoomTo, toggleSig, barsOf, get D() { return D; }, get LAYERS() { return LAYERS; }, get ROI_GEO() { return ROI_GEO; } };   // for the console
 </script>
 </body>
 </html>

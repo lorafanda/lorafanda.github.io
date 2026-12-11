@@ -605,6 +605,8 @@ const PAPER_RUNS = [
   "cnmf__concat_bands15grad__20261203_160858",
   "cnmf__concat_bands15mom__20261203_161148",
   "cnmf__concat_bands15momw__20261210_161904",
+  "cnmf__concat_bands15mom3__20261210_184055",
+  "cnmf__concat_bands15mom6__20261210_213925",
   "kmeans__concat_bands2__20261203_145952",
   "kmeans__concat_bands5__20261203_145937",
   "kmeans__concat_bands15__20261203_145926",
@@ -622,6 +624,8 @@ const PAPER_RUNS = [
   "kmeans__concat_bands15grad__20261203_150220",
   "kmeans__concat_bands15mom__20261203_150235",
   "kmeans__concat_bands15momw__20261210_161651",
+  "kmeans__concat_bands15mom3__20261210_183838",
+  "kmeans__concat_bands15mom6__20261210_213652",
   "hierarchical__concat_bands2__20261203_164714",
   "hierarchical__concat_bands5__20261203_164703",
   "hierarchical__concat_bands15__20261203_164656",
@@ -686,7 +690,9 @@ const REP_LABEL = { concat_bands2: "2 bands (30-50, 70-150 Hz)",
                     concat_bands15dct: "15 bands, 2D DCT low block of the noise-normalised image (6 x 10 per condition)",
                     concat_bands15grad: "15 bands, smoothed noise-normalised image + d/dt + d/df",
                     concat_bands15mom: "15 bands, moments of the activity per phase and sign (mass, centre, spread, tilt)",
-                    concat_bands15momw: "15 bands, moments of the activity per sign over the whole window, no stimulus / response split" };
+                    concat_bands15momw: "15 bands, moments of the activity per sign over the whole window, no stimulus / response split",
+                    concat_bands15mom3: "15 bands, moments of the activity per sign in three time windows (bins 1-10 / 11-20 / 21-30)",
+                    concat_bands15mom6: "15 bands, moments of the activity per sign in six windows of 5 bins" };
 let CEN = null;                 // {meta, W: Uint16Array|null} for RUN0
 let CEN_INDEX = null;           // index.json: geometry per feature set, the alignment proof
 let CEN_REP = null;             // the feature set the centroid is drawn ON
@@ -4050,7 +4056,9 @@ const U2_FSETS   = [["concat_bands2", "2 bands"], ["concat_bands5", "5 bands"],
                     ["concat_hfas", "HFA shape"],
                     ["concat_bands15dct", "15 bands DCT"], ["concat_bands15grad", "15 bands gradients"],
                     ["concat_bands15mom", "15 bands moments"],
-                    ["concat_bands15momw", "15 bands moments, whole window"]];
+                    ["concat_bands15momw", "15 bands moments, whole window"],
+                    ["concat_bands15mom3", "15 bands moments, three windows"],
+                    ["concat_bands15mom6", "15 bands moments, six windows"]];
 const u2esc = t => String(t == null ? "" : t)
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const u2Split = id => { const p = String(id).split("__"); return { method:p[0], fset:p[1] }; };

@@ -557,6 +557,7 @@ if (typeof DecompressionStream === "undefined" && window.pako) {
   };
 }
 </script>
+<script src="cluster_featview.js"></script>
 <script type="module" onerror="document.getElementById('statusText').textContent='The viewer library did not load (unpkg.com unreachable?) — reload, or check the network'">
 // 0.69.0, matching poolv2. The mesh shader changed between 0.45 and 0.69 and this
 // page needs the newer one: on 0.45 a mesh carrying a PER-VERTEX rgba255 buffer
@@ -696,6 +697,11 @@ const REP_LABEL = { concat_bands2: "2 bands (30-50, 70-150 Hz)",
 let CEN = null;                 // {meta, W: Uint16Array|null} for RUN0
 let CEN_INDEX = null;           // index.json: geometry per feature set, the alignment proof
 let CEN_REP = null;             // the feature set the centroid is drawn ON
+let CEN_FEAT = true;            // a run with a feature view opens on it; clicking another representation turns this off
+function repLabel(f) {
+  if (String(f).startsWith("feat:")) return "features: " + (REP_LABEL[f.slice(5)] || f.slice(5));
+  return REP_LABEL[f] || f;
+}
 const _cenX = new Map();        // feature set -> Int16Array, shared by every run
 const _cenLim = new Map();      // FIG 1's colour limits per run, representation and K
 async function cenIndex() {
@@ -714,7 +720,7 @@ async function cenX(fset) {
     // forget. make_centroid_bundle.py publishes that sha for exactly this.
     const m = CEN_INDEX && CEN_INDEX.feature_sets && CEN_INDEX.feature_sets[fset];
     const v = m && m.sha ? "?v=" + encodeURIComponent(m.sha) : "";
-    X = new Int16Array(await (await fetch(CENTROIDS + "x_" + fset + ".bin" + v)).arrayBuffer());
+    X = new Int16Array(await (await fetch(CENTROIDS + (m && m.file ? m.file : "x_" + fset + ".bin") + v)).arrayBuffer());
     _cenX.set(fset, X);
   }
   return X;
@@ -734,13 +740,18 @@ async function loadCentroids(runId) {
                        cenX: (...a) => cenX(...a), reps: KROW_REPS };
     // "shown on": the run's own representation, plus every other one the bundle proved
     // row-aligned with it. The choice is kept across runs.
-    const own = meta.feature_set;
-    const fsets = Object.keys(idx.feature_sets).filter(f => f === own || idx.rows_aligned);
+    const own = meta.feature_set, fv = "feat:" + own;
+    // the feature views of OTHER sets are not offered: they are another run's features, not a representation
+    const fsets = Object.keys(idx.feature_sets).filter(f => (f === own || idx.rows_aligned) && (!f.startsWith("feat:") || f === fv));
     const sel = $("cpRep");
-    sel.innerHTML = fsets.map(f => `<option value="${f}">${REP_LABEL[f] || f}</option>`).join("");
+    sel.innerHTML = fsets.map(f => `<option value="${f}">${repLabel(f)}</option>`).join("");
     // a run whose own set has no matrix in the bundle (grad, mom) is drawn on the first available
     // representation instead of hiding the panel (2026-11-23)
-    if (!fsets.includes(CEN_REP)) CEN_REP = fsets.includes(own) ? own : (fsets[0] || own);
+    // 2026-12-14: a set with a feature view (moments, gradient, DCT) opens on it - the centroid in the
+    // features the run was fitted to - unless "features" was switched off for the session (CEN_FEAT)
+    if (fsets.includes(fv) && CEN_FEAT) CEN_REP = fv;
+    else if (!fsets.includes(CEN_REP) || String(CEN_REP).startsWith("feat:"))
+      CEN_REP = fsets.includes(own) ? own : (fsets.find(f => !f.startsWith("feat:")) || own);
     sel.value = CEN_REP;
     $("cpRepRow").style.display = fsets.length > 1 ? "" : "none";
     await cenX(CEN_REP);
@@ -764,7 +775,7 @@ function cenGeom(rep) {
   return { rep: r, n: g.n, nc: g.conds.length, nb: g.bands.length, nt: g.nt, conds: g.conds,
            bands: g.bands,
            F: g.conds.length * g.bands.length * g.nt,
-           unit: g.unit || "dB", unitLong: g.unit_long || "" };
+           unit: g.unit || "dB", unitLong: g.unit_long || "", view: g.view || null };
 }
 // weights per electrode for cluster j at K: the loading (graded) or membership (hard).
 // `min` is the minimum loading applied - the slider's, or the copy a report froze.
@@ -848,6 +859,8 @@ function renderCentroid(ctx, Wd, Hd, k, j, rep, min, paper, scale, stIn) {
   const unit = g.unit;
   ctx.font = font(9); ctx.fillStyle = T.muted;
   if (st.empty) { ctx.font = font(11); ctx.textAlign = "left"; ctx.fillText("no electrode passes the minimum", padL + 8 * S, Hd / 2); return st; }
+  // the run's own features (moments / gradient / DCT, 2026-12-14): cluster_featview.js draws them
+  if (g.view && window.CFV) { window.CFV.draw(ctx, Wd, Hd, st.mean, g, { scale: S }); return st; }
   if (!line) {
     const img = ctx.createImageData(ncol, nb);
     for (let b = 0; b < nb; b++) for (let c = 0; c < nc; c++) for (let t = 0; t < nt; t++) {
@@ -957,8 +970,9 @@ function drawCentroid() {
   const pos = (RUN && RUN.clusters) ? RUN.clusters.map(Number).indexOf(j) + 1 : 0;
   $("cpTitle").textContent = `#${pos || "?"} · Cluster ${j} · ` + (st.weighted
     ? `${st.nPass} contacts at loading ≥ ${state.minLoad.toFixed(2)} · ${st.nMembers} argmax members`
-    : `n = ${st.nMembers} members`) + (cross ? ` · on ${REP_LABEL[CEN_REP]}` : "");
-  const sdTxt = g.nb <= 2 ? " · band = ±1 SD" + (paper ? "" : " (weighted)") : "";
+    : `n = ${st.nMembers} members`) + (cross && !g.view ? ` · on ${REP_LABEL[CEN_REP]}` : "");
+  const sdTxt = (g.view && window.CFV) ? " · " + window.CFV.describe(g)
+              : g.nb <= 2 ? " · band = ±1 SD" + (paper ? "" : " (weighted)") : "";
   $("cpNote").textContent = (paper
     ? "paper definition: mean over argmax members, unweighted — FIG 1's centroid"
     : CEN.W ? "loading-weighted mean over every electrode with loading ≥ the minimum"
@@ -4601,16 +4615,19 @@ function u2Reps() {
   if (!box) return;
   if (!CEN || !CEN_INDEX) { box.innerHTML = ""; $("u2cennote").textContent = ""; return; }
   const own = CEN.meta.feature_set;
-  const have = Object.keys(CEN_INDEX.feature_sets).filter(f => f === own || CEN_INDEX.rows_aligned);
+  const have = Object.keys(CEN_INDEX.feature_sets).filter(f => (f === own || CEN_INDEX.rows_aligned)
+                                                         && (!f.startsWith("feat:") || f === "feat:" + own));
   // the listed sets and nothing else. This used to append every set the centroid
   // bundle happened to carry but U2_FSETS did not list, unlabelled, which is how
   // raw "concat_b..." keys ended up as chips next to the named ones.
-  const order = U2_FSETS.map(x => x[0]).filter(f => have.includes(f));
+  const fv = "feat:" + own;
+  const order = (have.includes(fv) ? [fv] : []).concat(U2_FSETS.map(x => x[0]).filter(f => have.includes(f)));
   box.innerHTML = order.map(f => {
-    const short = (U2_FSETS.find(x => x[0] === f) || [f, f])[1];
+    const short = f === fv ? "features" : (U2_FSETS.find(x => x[0] === f) || [f, f])[1];
+    const mine = f === own || f === fv;
     return `<button type="button" class="u2rp${f === CEN_REP ? " on" : ""}`
-         + `${f === own ? " own" : ""}" data-rep="${u2esc(f)}" `
-         + `title="${u2esc(REP_LABEL[f] || f)}${f === own ? " — this run's own features" : ""}">`
+         + `${mine ? " own" : ""}" data-rep="${u2esc(f)}" `
+         + `title="${u2esc(repLabel(f))}${mine ? " — this run's own features" : ""}">`
          + `${u2esc(short)}</button>`;
   }).join("");
   box.querySelectorAll("button[data-rep]").forEach(b => { b.onclick = () => u2SetRep(b.dataset.rep); });
@@ -4624,6 +4641,7 @@ async function u2SetRep(rep) {
   u2Lock(true);
   try {
     CEN_REP = rep;
+    if (CEN && CEN_INDEX.feature_sets["feat:" + CEN.meta.feature_set]) CEN_FEAT = rep.startsWith("feat:");
     const sel = $("cpRep"); if (sel) sel.value = rep;    // the hidden select stays in step
     await cenX(rep);
   } catch (e) {

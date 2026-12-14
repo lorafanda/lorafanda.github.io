@@ -122,6 +122,7 @@
 <div id="hint"><b>wheel</b> pull apart · <b>drag</b> orbit · <b>ctrl+drag</b> turn the brains · <b>+ −</b> or ctrl+wheel zoom · <b>r</b> ROIs · <b>o</b> outline · <b>significant</b> only a cluster's own · <b>F1</b>–<b>F12</b> one ROI · <b>b</b> both sides · <b>hover</b> a contact: its copies · <b>click a label</b> zoom into that cluster · <b>click the background</b> or <b>esc</b> back to the overview · <b>play</b> loops · <b>PNG</b> saves</div>
 <div id="status">Loading…</div>
 
+<script src="cluster_featview.js"></script>
 <script type="module">
 import * as THREE from "three";
 
@@ -797,7 +798,14 @@ async function loadCentroidData(v, runId) {
     if (!meta) return null;
     const index = await once(v + "|cenindex", () => fetchJSON(cen + "index.json")).catch(() => null);
     let geom = meta, rep = meta.feature_set, shownOn = null;
-    if (!meta.x_file) {
+    // 2026-12-14: a set with a feature view (moments, gradient, DCT) is drawn in its own features
+    // (make_feature_views.py + cluster_featview.js): same rows, same weighting
+    const fvKey = "feat:" + meta.feature_set, fv = index && index.rows_aligned && index.feature_sets && index.feature_sets[fvKey];
+    if (fv && window.CFV) {
+      geom = { x_file: fv.file, x_sha: fv.sha, x_scale: index.x_scale, n: fv.n, ncond: fv.conds.length, nband: fv.bands.length,
+               nt: fv.nt, conds: fv.conds, view: fv.view, unit: fv.unit };
+      rep = fvKey;
+    } else if (!meta.x_file) {
       const fb = index && index.rows_aligned && index.feature_sets && index.feature_sets[FALLBACK_REP];
       if (!fb) return null;
       geom = { x_file: "x_" + FALLBACK_REP + ".bin", x_sha: fb.sha, x_scale: index.x_scale, n: fb.n, ncond: fb.conds.length, nband: fb.bands.length, nt: fb.nt, conds: fb.conds };
@@ -844,6 +852,13 @@ async function drawCentroids() {
       for (let f = 0; f < F; f++) mean[f] = mean[f] * g.x_scale / sw;
     }
     const Wd = cv.width, Hd = cv.height, vlim = VLIM[cd.unit] || 3;
+    if (g.view && window.CFV && sw > 0) {                           // the run's own features (2026-12-14)
+      window.CFV.draw(ctx, Wd, Hd, mean, { conds: g.conds, view: g.view, unit: cd.unit }, { compact: true, scale: Wd / 380 });
+      cv.title = `centroid: loading-weighted mean over ${rows} rows with loading ≥ ${floor.toFixed(2)}`
+               + (S.typMax < 1 ? `, within the ${Math.round(S.typMax * 100)}% most typical` : "")
+               + " · " + window.CFV.describe({ view: g.view });
+      continue;
+    }
     ctx.fillStyle = "#fff"; ctx.fillRect(0, 0, Wd, Hd);
     if (nb > 2) {                                                   // bands x time per condition
       const img = ctx.createImageData(nc * nt, nb);

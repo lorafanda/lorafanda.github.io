@@ -96,7 +96,7 @@
   <div class="segs" style="margin-top:6px"><button id="play">play</button><button id="png">PNG</button></div>
   <label>Overlays</label>
   <div class="segs" id="overlays">
-    <button id="roiBtn" title="the 14 ROIs as patches on the cortex of every brain, as the cluster visualizer's balloons (key r)">ROIs</button>
+    <button id="roiBtn" title="the 13 ROIs as patches on the cortex of every brain, as the cluster visualizer's balloons (key r)">ROIs</button>
     <button id="outlineBtn" title="the ROIs as their borders only (key o)">outline</button>
     <button id="sigBtn" title="only the ROIs enriched in each cluster, on that cluster's brain: the share of its members in the ROI sits above the cohort's with its whole bootstrap interval (19_region_bars)">significant</button>
     <button id="pairBtn" title="the left hemisphere from the left beside the right hemisphere from the right (key b)">both sides</button>
@@ -136,7 +136,7 @@ import * as THREE from "three";
 // faces the camera with the side chosen under View. Data: the bundles the cluster visualizer reads
 // (contacts, labels per K, the full convex-NMF loadings through rows.bin, typicality), the figure order
 // JSONs, the ghost surfaces of make_ghost_meshes.py with the ROI of each ghost vertex (make_ghost_roi.py),
-// and activity_viz/rois.json for the 14 ROIs' names and colours.
+// and activity_viz/rois.json for the 13 ROIs' names and colours.
 // ─────────────────────────────────────────────────────────────────────────────
 const REPO      = "https://raw.githubusercontent.com/lorafanda/Analysis_LoraFanda/main/";
 const FSAVG     = REPO + "02_FBM_Clustering/outputs/250_recon/fsaverage/";
@@ -161,7 +161,7 @@ const VLIM = { dB: 3, ternary: 1 };                     // the centroid's colour
 const FALLBACK_REP = "concat_bands15";                  // the centroid of a set without a band x time matrix is shown on this
 const LW = 220;                                         // a label's width (css)
 const PAIR_GAP = 240;                                   // mm between the two brains of a pair (both sides, key b)
-const ROIS_JSON = FSAVG + "activity_viz/rois.json";     // the 14 ROIs of functions/lf_anatomy.ROI_LABELS (make_roi_fill.py), 2026-12-08
+const ROIS_JSON = FSAVG + "activity_viz/rois.json";     // the 13 ROIs of functions/lf_anatomy.ROI_LABELS (make_roi_fill.py), 2026-12-08
 const ROI_LIFT = 1.5, ROI_ALPHA = [0.55, 0.32, 0.14];   // the patches sit this far off the cortex; their alpha by ring (inner, middle, outer), as the visualizer's balloons
 
 const $ = id => document.getElementById(id);
@@ -487,7 +487,7 @@ function roiPanel() {
     `<div class="key">19_region_bars.py --rois --all-k on ${esc(BARS.cache || S.cohort)}; the bars are for the argmax members at this K, not the sliders' selection.</div>`;
 }
 
-// ── the 14 ROIs on the cortex (key r, key o) ─────────────────────────────────
+// ── the 13 ROIs on the cortex (key r, key o) ─────────────────────────────────
 // (Lora, 2026-12-10: "ROIs not as spheres but as outlines of the region, like the cluster visualizer, with the
 // option of just the outline"). Every ghost vertex carries its ROI and its ring (make_ghost_roi.py). The patch
 // of a ROI is the ghost's triangles whose three corners are in it, lifted ROI_LIFT mm off the cortex along the

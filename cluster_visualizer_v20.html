@@ -4575,9 +4575,9 @@ function u2Build() {
       </div>
     </div>
     <div class="u2g" id="u2roiwrap"><div class="u2t">ROI balloons <span class="u2sub">key b</span></div>
-      <div class="segs"><button type="button" id="u2roiBtn" title="the 14 ROIs as translucent patches lifted off the cortex, strongest at each ROI's centre (key b)">ROIs</button></div>
+      <div class="segs"><button type="button" id="u2roiBtn" title="the 13 ROIs as translucent patches lifted off the cortex, strongest at each ROI's centre (key b)">ROIs</button></div>
       <div class="roichips" id="u2roichips"></div>
-      <div class="cohort" id="u2roinote">off; the 14 ROIs of the region figure, lifted off the cortex (key b)</div>
+      <div class="cohort" id="u2roinote">off; the 13 ROIs of the region figure, lifted off the cortex (key b)</div>
     </div>
     <div class="u2g" id="u2btns"></div>`;
   // MOVED, not rebuilt: these carry the handlers wireUI() bound to them, and the K
@@ -5210,7 +5210,7 @@ function u2vClose() {
 }
 
 // ── ROI BALLOONS (2026-12-08, Lora: "shapes that hover in the air like balloons but have higher transparency
-// as you go away from the center"; the shape = the ROI's own surface patch). Her 14 ROIs - the grouping of the
+// as you go away from the center"; the shape = the ROI's own surface patch). Her 13 ROIs - the grouping of the
 // Desikan-Killiany labels in functions/lf_anatomy.ROI_LABELS, written per fsaverage vertex by make_roi_fill.py -
 // as translucent patches lifted ROI_LIFT mm off the cortex. The fade: each vertex carries its ring (0 inner, 1
 // middle, 2 outer, by Mahalanobis distance from its ROI's centre) and the three rings are three meshes per
@@ -5294,7 +5294,7 @@ function roiChips() {
   });
   if (note) note.textContent = ROI.on
     ? `${ROI.data.rois.length - ROI.off.size} of ${ROI.data.rois.length} ROIs drawn: three rings per ROI, strongest at its centre; the lateral views show their own side`
-    : "off; the 14 ROIs of the region figure, lifted off the cortex (key b)";
+    : "off; the 13 ROIs of the region figure, lifted off the cortex (key b)";
 }
 async function roiToggle() {
   if (!ROI.on && !(await roiLoad())) return;
